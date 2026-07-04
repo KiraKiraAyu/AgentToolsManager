@@ -1,0 +1,270 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use color_eyre::eyre::{Result, eyre};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const ACTIVE_MCP_FILE: &str = "mcp-servers.json";
+const DISABLE_MCP_FILE: &str = "disabled/mcp-servers.json";
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct McpStatus {
+    pub active_servers: Vec<String>,
+    pub candidate_servers: Vec<String>,
+    pub unsynced_servers: Vec<(String, Vec<String>, Value)>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct McpConfig {
+    #[serde(rename = "mcpServers", default)]
+    pub(crate) mcp_servers: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    pub(crate) extra: BTreeMap<String, Value>,
+}
+
+fn load_json_mcp_servers(path: &Path) -> Result<BTreeMap<String, Value>> {
+    let raw = std::fs::read_to_string(path)?;
+    let map: Value = serde_json::from_str(&raw)?;
+    let servers = map
+        .get("mcpServers")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| eyre!("Missing mcpServers"))?
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Ok(servers)
+}
+
+fn load_toml_mcp_servers(path: &Path) -> Result<BTreeMap<String, Value>> {
+    let raw = std::fs::read_to_string(path)?;
+    let map: toml::Value = toml::from_str(&raw)?;
+    let servers_table = map
+        .get("mcp_servers")
+        .and_then(|v| v.as_table())
+        .ok_or_else(|| eyre!("Missing mcp_servers"))?;
+
+    let mut servers = BTreeMap::new();
+    for (k, v) in servers_table {
+        let json_val = serde_json::to_value(v)?;
+        servers.insert(k.clone(), json_val);
+    }
+    Ok(servers)
+}
+
+pub fn detect_unsynced_servers(
+    active: &[String],
+    candidates: &[String],
+) -> Vec<(String, Vec<String>, Value)> {
+    let mut unsynced = BTreeMap::new(); // name -> (Vec<source_name>, config_value)
+
+    if let Ok(home) = crate::paths::home_dir() {
+        let targets = vec![
+            (home.join(".claude.json"), "Claude", true),
+            (home.join(".gemini").join("settings.json"), "Gemini", true),
+            (home.join(".codex").join("config.toml"), "Codex", false),
+        ];
+
+        for (path, source, is_json) in targets {
+            if !path.exists() {
+                continue;
+            }
+            let servers_res = if is_json {
+                load_json_mcp_servers(&path)
+            } else {
+                load_toml_mcp_servers(&path)
+            };
+            if let Ok(servers) = servers_res {
+                for (name, val) in servers {
+                    if !active.contains(&name) && !candidates.contains(&name) {
+                        unsynced
+                            .entry(name)
+                            .or_insert_with(|| (Vec::new(), val))
+                            .0
+                            .push(source.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    unsynced
+        .into_iter()
+        .map(|(name, (sources, val))| (name, sources, val))
+        .collect()
+}
+
+pub fn import_unsynced_server(surface: &Path, name: &str, config: Value) -> Result<()> {
+    let candidate_path = surface.join(DISABLE_MCP_FILE);
+    let mut config_data = read_config_or_default(&candidate_path)?;
+    config_data.mcp_servers.insert(name.to_owned(), config);
+    write_config(&candidate_path, &config_data)?;
+    Ok(())
+}
+
+pub fn inspect(surface: &Path) -> McpStatus {
+    let mut status = McpStatus::default();
+
+    match read_config(&surface.join(ACTIVE_MCP_FILE)) {
+        Ok(config) => status.active_servers = keys(&config.mcp_servers),
+        Err(error) => status.issues.push(format!("{ACTIVE_MCP_FILE}: {error}")),
+    }
+
+    match read_config(&surface.join(DISABLE_MCP_FILE)) {
+        Ok(config) => status.candidate_servers = keys(&config.mcp_servers),
+        Err(error) => {
+            let path = surface.join(DISABLE_MCP_FILE);
+            if path.exists() {
+                status.issues.push(format!("{DISABLE_MCP_FILE}: {error}"));
+            }
+        }
+    }
+
+    status.unsynced_servers =
+        detect_unsynced_servers(&status.active_servers, &status.candidate_servers);
+
+    status
+}
+
+pub fn sync_client_configs(new_active_servers: &BTreeMap<String, Value>) -> Result<()> {
+    let home = crate::paths::home_dir()?;
+
+    // 1. Claude Code (~/.claude.json)
+    let claude_path = home.join(".claude.json");
+    let mut claude_json = if claude_path.exists() {
+        let raw = std::fs::read_to_string(&claude_path)?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    if let Value::Object(ref mut map) = claude_json {
+        map.insert(
+            "mcpServers".to_owned(),
+            serde_json::to_value(new_active_servers)?,
+        );
+    }
+    if let Some(parent) = claude_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &claude_path,
+        serde_json::to_string_pretty(&claude_json)? + "\n",
+    )?;
+
+    // 2. Gemini (~/.gemini/settings.json)
+    let gemini_path = home.join(".gemini").join("settings.json");
+    let mut gemini_json = if gemini_path.exists() {
+        let raw = std::fs::read_to_string(&gemini_path)?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    if let Value::Object(ref mut map) = gemini_json {
+        map.insert(
+            "mcpServers".to_owned(),
+            serde_json::to_value(new_active_servers)?,
+        );
+    }
+    if let Some(parent) = gemini_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &gemini_path,
+        serde_json::to_string_pretty(&gemini_json)? + "\n",
+    )?;
+
+    // 3. Codex (~/.codex/config.toml)
+    let codex_path = home.join(".codex").join("config.toml");
+    let mut codex_toml = if codex_path.exists() {
+        let raw = std::fs::read_to_string(&codex_path)?;
+        toml::from_str(&raw).unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()))
+    } else {
+        toml::Value::Table(toml::map::Map::new())
+    };
+    let toml_servers: toml::Value =
+        serde_json::from_value(serde_json::to_value(new_active_servers)?)?;
+    if let toml::Value::Table(ref mut table) = codex_toml {
+        table.insert("mcp_servers".to_owned(), toml_servers);
+    }
+    if let Some(parent) = codex_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&codex_path, toml::to_string_pretty(&codex_toml)? + "\n")?;
+
+    Ok(())
+}
+
+fn read_config_or_default(path: &Path) -> Result<McpConfig> {
+    if path.exists() {
+        read_config(path)
+    } else {
+        Ok(McpConfig::default())
+    }
+}
+
+pub(crate) fn read_config(path: &Path) -> Result<McpConfig> {
+    let raw = std::fs::read_to_string(path)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+pub(crate) fn write_config(path: &Path, config: &McpConfig) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(config)? + "\n")?;
+    Ok(())
+}
+
+fn keys(map: &BTreeMap<String, Value>) -> Vec<String> {
+    map.keys().cloned().collect()
+}
+
+pub fn disable_mcp_server(surface: &Path, name: &str) -> Result<()> {
+    let active_path = surface.join(ACTIVE_MCP_FILE);
+    let disable_path = surface.join(DISABLE_MCP_FILE);
+    let mut active_data = read_config(&active_path)?;
+    let mut disable_data = read_config_or_default(&disable_path)?;
+
+    if let Some(config) = active_data.mcp_servers.remove(name) {
+        disable_data.mcp_servers.insert(name.to_owned(), config);
+    }
+
+    write_config(&active_path, &active_data)?;
+    write_config(&disable_path, &disable_data)?;
+    sync_client_configs(&active_data.mcp_servers)?;
+    Ok(())
+}
+
+pub fn enable_mcp_server(surface: &Path, name: &str) -> Result<()> {
+    let active_path = surface.join(ACTIVE_MCP_FILE);
+    let disable_path = surface.join(DISABLE_MCP_FILE);
+    let mut active_data = read_config_or_default(&active_path)?;
+    let mut disable_data = read_config(&disable_path)?;
+
+    if let Some(config) = disable_data.mcp_servers.remove(name) {
+        active_data.mcp_servers.insert(name.to_owned(), config);
+    }
+
+    write_config(&active_path, &active_data)?;
+    write_config(&disable_path, &disable_data)?;
+    sync_client_configs(&active_data.mcp_servers)?;
+    Ok(())
+}
+
+pub fn delete_mcp_server(surface: &Path, name: &str, is_disabled: bool) -> Result<()> {
+    let active_path = surface.join(ACTIVE_MCP_FILE);
+    let disable_path = surface.join(DISABLE_MCP_FILE);
+
+    if is_disabled {
+        let mut disable_data = read_config(&disable_path)?;
+        disable_data.mcp_servers.remove(name);
+        write_config(&disable_path, &disable_data)?;
+    } else {
+        let mut active_data = read_config(&active_path)?;
+        active_data.mcp_servers.remove(name);
+        write_config(&active_path, &active_data)?;
+        sync_client_configs(&active_data.mcp_servers)?;
+    }
+    Ok(())
+}
