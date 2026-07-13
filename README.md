@@ -5,7 +5,7 @@ Codex, and Gemini.
 
 It standardizes the workflow used in this workspace:
 
-- initialize an Agent surface from an ECC-style source tree
+- initialize an Agent surface from a source tree
 - create whole-directory symlinks into `~/.claude`, `~/.codex`, and `~/.gemini/settings.json`
 - disable and enable tools without deleting them
 - import and sync unsynced MCP servers from client configurations
