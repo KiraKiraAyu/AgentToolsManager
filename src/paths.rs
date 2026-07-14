@@ -5,6 +5,7 @@ use color_eyre::eyre::{Result, bail, eyre};
 use directories::BaseDirs;
 
 pub const SURFACE_DIRS: &[&str] = &["agents", "skills", "hooks", "rules"];
+pub const HOME_OVERRIDE_ENV: &str = "AGENT_TOOLS_HOME";
 
 pub const INIT_ITEMS: &[&str] = &[
     "agents",
@@ -16,6 +17,14 @@ pub const INIT_ITEMS: &[&str] = &[
 ];
 
 pub fn home_dir() -> Result<PathBuf> {
+    if let Some(home) = std::env::var_os(HOME_OVERRIDE_ENV).filter(|value| !value.is_empty()) {
+        let home = PathBuf::from(home);
+        return if home.is_absolute() {
+            Ok(home)
+        } else {
+            Ok(std::env::current_dir()?.join(home))
+        };
+    }
     BaseDirs::new()
         .map(|dirs| dirs.home_dir().to_path_buf())
         .ok_or_else(|| eyre!("failed to locate the home directory"))
@@ -37,9 +46,14 @@ pub fn expand_tilde(path: PathBuf) -> Result<PathBuf> {
 }
 
 pub fn resolve_surface(path: Option<PathBuf>) -> Result<PathBuf> {
-    match path {
+    let path = match path {
         Some(path) => expand_tilde(path),
         None => default_surface(),
+    }?;
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(std::env::current_dir()?.join(path))
     }
 }
 

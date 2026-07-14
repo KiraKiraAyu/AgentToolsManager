@@ -6,6 +6,10 @@ use crate::status::SurfaceStatus;
 
 use ratatui::widgets::ListState;
 
+pub const OVERVIEW_TAB: usize = 0;
+pub const LINKS_TAB: usize = 1;
+pub const RULES_TAB: usize = 2;
+
 pub struct App {
     pub surface: PathBuf,
     pub status: SurfaceStatus,
@@ -24,6 +28,9 @@ pub struct App {
     pub links_entry_index: usize,
     pub links_pane_focused: Pane,
 
+    // Global rules source navigation state
+    pub rules_source_index: usize,
+
     // Persistent ListStates for scrolling
     pub overview_dir_list_state: ListState,
     pub overview_enabled_list_state: ListState,
@@ -31,6 +38,7 @@ pub struct App {
     pub overview_unsynced_list_state: ListState,
     pub links_tool_list_state: ListState,
     pub links_detail_list_state: ListState,
+    pub rules_source_list_state: ListState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +56,9 @@ pub enum ActiveModal {
         kind: DisableKind,
         name: String,
         is_disabled: bool,
+    },
+    RuleSourceConfirm {
+        tool: ToolTarget,
     },
     Message {
         title: String,
@@ -94,6 +105,11 @@ pub fn clamp_indexes(app: &mut App) {
         .count();
     if app.links_entry_index >= link_count {
         app.links_entry_index = link_count.saturating_sub(1);
+    }
+
+    let rules_count = app.status.global_rules.sources.len();
+    if app.rules_source_index >= rules_count {
+        app.rules_source_index = rules_count.saturating_sub(1);
     }
 }
 

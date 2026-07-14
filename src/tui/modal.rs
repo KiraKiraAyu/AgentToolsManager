@@ -45,6 +45,17 @@ pub fn render_modal(frame: &mut Frame<'_>, app: &App) {
                 ),
             );
         }
+        ActiveModal::RuleSourceConfirm { tool } => {
+            render_confirm_modal(
+                frame,
+                area,
+                " Select Global Rules Source ",
+                &format!(
+                    "Use {} as the source of truth? The shared AGENTS.md will be replaced, and all three clients will be linked to it.",
+                    tool.name()
+                ),
+            );
+        }
         ActiveModal::Message {
             title,
             message,

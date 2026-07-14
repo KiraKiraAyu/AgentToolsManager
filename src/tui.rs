@@ -13,20 +13,21 @@ pub mod actions;
 pub mod app;
 mod events;
 mod modal;
-mod render;
+pub mod render;
 
 use crate::status::inspect_surface;
-use app::{ActiveModal, App, Pane};
+use app::{ActiveModal, App, OVERVIEW_TAB, Pane};
 use events::run_loop;
 
 pub fn run(surface: PathBuf) -> Result<()> {
     let home = crate::paths::home_dir()?;
+    crate::links::ensure_shared_rules_file(&surface)?;
     let _ = crate::links::ensure_silent_missing_links(&surface, &home);
     let status = inspect_surface(&surface)?;
     let mut app = App {
         surface,
         status,
-        tab: 0,
+        tab: OVERVIEW_TAB,
         active_modal: ActiveModal::None,
         overview_dir_index: 0,
         overview_entry_index: 0,
@@ -36,12 +37,14 @@ pub fn run(surface: PathBuf) -> Result<()> {
         links_dir_index: 0,
         links_entry_index: 0,
         links_pane_focused: Pane::Left,
+        rules_source_index: 0,
         overview_dir_list_state: ratatui::widgets::ListState::default(),
         overview_enabled_list_state: ratatui::widgets::ListState::default(),
         overview_disabled_list_state: ratatui::widgets::ListState::default(),
         overview_unsynced_list_state: ratatui::widgets::ListState::default(),
         links_tool_list_state: ratatui::widgets::ListState::default(),
         links_detail_list_state: ratatui::widgets::ListState::default(),
+        rules_source_list_state: ratatui::widgets::ListState::default(),
     };
 
     enable_raw_mode()?;

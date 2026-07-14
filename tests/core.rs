@@ -2,19 +2,305 @@ use std::fs;
 use std::path::Path;
 
 use agent_tools_manager::disable::{DisableKind, disable_entry, enable_entry};
+use agent_tools_manager::links::{LinkKind, ToolTarget, ensure_rule_links, rule_specs_for};
 
 use agent_tools_manager::paths::{SURFACE_DIRS, safe_relative_path};
+use agent_tools_manager::rules::{inspect as inspect_rules, select_source};
 use agent_tools_manager::status::inspect_surface;
 use assert_cmd::Command;
 use predicates::str::contains;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use tempfile::TempDir;
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct HomeOverride(Option<std::ffi::OsString>);
+
+impl HomeOverride {
+    fn set(path: &Path) -> Self {
+        let previous = std::env::var_os(agent_tools_manager::paths::HOME_OVERRIDE_ENV);
+        unsafe {
+            std::env::set_var(agent_tools_manager::paths::HOME_OVERRIDE_ENV, path);
+        }
+        Self(previous)
+    }
+}
+
+impl Drop for HomeOverride {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(previous) = self.0.take() {
+                std::env::set_var(agent_tools_manager::paths::HOME_OVERRIDE_ENV, previous);
+            } else {
+                std::env::remove_var(agent_tools_manager::paths::HOME_OVERRIDE_ENV);
+            }
+        }
+    }
+}
 
 #[test]
 fn safe_relative_path_rejects_parent_traversal() {
     let result = safe_relative_path(Path::new("../skills"));
     assert!(result.is_err());
+}
+
+#[test]
+fn global_rule_specs_use_each_clients_expected_file_name() {
+    let surface = Path::new("surface");
+    let home = Path::new("home");
+    let specs = rule_specs_for(surface, home, &[]);
+
+    assert_eq!(specs.len(), 3);
+    assert!(specs.iter().all(|spec| spec.kind == LinkKind::File));
+    assert!(
+        specs
+            .iter()
+            .all(|spec| spec.target_path == surface.join("AGENTS.md"))
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|spec| spec.link_path == home.join(".claude/CLAUDE.md"))
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|spec| spec.link_path == home.join(".codex/AGENTS.md"))
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|spec| spec.link_path == home.join(".gemini/GEMINI.md"))
+    );
+}
+
+#[test]
+fn unify_rules_backs_up_an_existing_client_rule_file() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&surface)?;
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::write(surface.join("AGENTS.md"), "shared rules\n")?;
+    fs::write(home.join(".claude/CLAUDE.md"), "old Claude rules\n")?;
+
+    let reports = ensure_rule_links(&surface, &home, &[ToolTarget::Claude])?;
+    assert_eq!(reports.len(), 1);
+
+    let client_rules = home.join(".claude/CLAUDE.md");
+    assert!(
+        fs::symlink_metadata(&client_rules)?
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&client_rules)?, surface.join("AGENTS.md"));
+    assert_eq!(fs::read_to_string(&client_rules)?, "shared rules\n");
+
+    let backup_root = surface.join("disabled/link-backups");
+    let timestamp_dir = fs::read_dir(backup_root)?
+        .next()
+        .expect("a timestamped backup directory")?
+        .path();
+    assert_eq!(
+        fs::read_to_string(timestamp_dir.join("claude/CLAUDE.md"))?,
+        "old Claude rules\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn unify_rules_merges_distinct_existing_rule_files() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::create_dir_all(home.join(".codex"))?;
+    fs::create_dir_all(home.join(".gemini"))?;
+    fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
+    fs::write(home.join(".codex/AGENTS.md"), "Shared second rule\n")?;
+    fs::write(home.join(".gemini/GEMINI.md"), "Shared second rule\n")?;
+
+    ensure_rule_links(&surface, &home, &[])?;
+
+    let shared = fs::read_to_string(surface.join("AGENTS.md"))?;
+    assert!(shared.contains("## Imported from Claude\n\nClaude rule"));
+    assert!(shared.contains("## Imported from Codex\n\nShared second rule"));
+    assert!(!shared.contains("## Imported from Gemini"));
+    Ok(())
+}
+
+#[test]
+fn selecting_a_rule_source_replaces_all_three_client_versions() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&surface)?;
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::create_dir_all(home.join(".codex"))?;
+    fs::create_dir_all(home.join(".gemini"))?;
+    fs::write(surface.join("AGENTS.md"), "old shared rule\n")?;
+    fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
+    fs::write(home.join(".codex/AGENTS.md"), "Codex rule\n")?;
+    fs::write(home.join(".gemini/GEMINI.md"), "Claude rule\n")?;
+
+    let before = inspect_rules(&surface, &home);
+    assert!(!before.consistent);
+    assert_eq!(before.distinct_versions, 2);
+
+    select_source(&surface, &home, ToolTarget::Codex)?;
+
+    assert_eq!(
+        fs::read_to_string(surface.join("AGENTS.md"))?,
+        "Codex rule\n"
+    );
+    for path in [
+        home.join(".claude/CLAUDE.md"),
+        home.join(".codex/AGENTS.md"),
+        home.join(".gemini/GEMINI.md"),
+    ] {
+        assert!(fs::symlink_metadata(&path)?.file_type().is_symlink());
+        assert_eq!(fs::read_to_string(path)?, "Codex rule\n");
+    }
+    assert!(inspect_rules(&surface, &home).consistent);
+    Ok(())
+}
+
+#[test]
+fn selecting_a_rule_source_rolls_back_every_client_on_failure() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&surface)?;
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::create_dir_all(home.join(".gemini"))?;
+    fs::write(surface.join("AGENTS.md"), "old shared rule\n")?;
+    fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
+    fs::write(home.join(".codex"), "parent path blocker\n")?;
+    fs::write(home.join(".gemini/GEMINI.md"), "Gemini rule\n")?;
+
+    assert!(select_source(&surface, &home, ToolTarget::Claude).is_err());
+
+    assert_eq!(
+        fs::read_to_string(surface.join("AGENTS.md"))?,
+        "old shared rule\n"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join(".claude/CLAUDE.md"))?,
+        "Claude rule\n"
+    );
+    assert!(
+        !fs::symlink_metadata(home.join(".claude/CLAUDE.md"))?
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(home.join(".gemini/GEMINI.md"))?,
+        "Gemini rule\n"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join(".codex"))?,
+        "parent path blocker\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn relative_surface_paths_are_resolved_from_the_current_directory() -> color_eyre::eyre::Result<()>
+{
+    let relative = std::path::PathBuf::from("relative-surface");
+    assert_eq!(
+        agent_tools_manager::paths::resolve_surface(Some(relative.clone()))?,
+        std::env::current_dir()?.join(relative)
+    );
+    Ok(())
+}
+
+#[test]
+fn tui_rules_tab_renders_detected_mismatch() -> color_eyre::eyre::Result<()> {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&surface)?;
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::create_dir_all(home.join(".codex"))?;
+    fs::create_dir_all(home.join(".gemini"))?;
+    fs::write(surface.join("AGENTS.md"), "shared rule\n")?;
+    fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
+    fs::write(home.join(".codex/AGENTS.md"), "Codex rule\n")?;
+    fs::write(home.join(".gemini/GEMINI.md"), "Gemini rule\n")?;
+    let _home = HomeOverride::set(&home);
+
+    let status = inspect_surface(&surface)?;
+    let mut app = agent_tools_manager::tui::app::App {
+        surface,
+        status,
+        tab: agent_tools_manager::tui::app::RULES_TAB,
+        active_modal: agent_tools_manager::tui::app::ActiveModal::None,
+        overview_dir_index: 0,
+        overview_entry_index: 0,
+        disabled_entry_index: 0,
+        unsynced_entry_index: 0,
+        overview_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        links_dir_index: 0,
+        links_entry_index: 0,
+        links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        rules_source_index: 0,
+        overview_dir_list_state: Default::default(),
+        overview_enabled_list_state: Default::default(),
+        overview_disabled_list_state: Default::default(),
+        overview_unsynced_list_state: Default::default(),
+        links_tool_list_state: Default::default(),
+        links_detail_list_state: Default::default(),
+        rules_source_list_state: Default::default(),
+    };
+    let backend = TestBackend::new(120, 32);
+    let mut terminal = Terminal::new(backend)?;
+    terminal.draw(|frame| agent_tools_manager::tui::render::render(frame, &mut app))?;
+
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Mismatch detected"));
+    assert!(rendered.contains("Claude"));
+    assert!(rendered.contains("Codex"));
+    assert!(rendered.contains("Gemini"));
+    Ok(())
+}
+
+#[test]
+fn cli_unify_rules_creates_the_shared_file_and_client_link() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::write(home.join(".claude/CLAUDE.md"), "preserved rule\n")?;
+
+    let mut cmd = Command::cargo_bin("AgentToolsManager")?;
+    cmd.env(agent_tools_manager::paths::HOME_OVERRIDE_ENV, &home)
+        .arg("--surface")
+        .arg(&surface)
+        .arg("unify-rules")
+        .arg("--tool")
+        .arg("claude")
+        .assert()
+        .success()
+        .stdout(contains("CLAUDE.md"));
+
+    assert_eq!(
+        fs::read_to_string(surface.join("AGENTS.md"))?,
+        "preserved rule\n"
+    );
+    assert_eq!(
+        fs::read_link(home.join(".claude/CLAUDE.md"))?,
+        surface.join("AGENTS.md")
+    );
+    Ok(())
 }
 
 #[test]
@@ -42,9 +328,7 @@ fn cli_status_prints_surface_summary() -> color_eyre::eyre::Result<()> {
     let temp = TempDir::new()?;
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home)?;
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
     let surface = temp.path().join("Agent");
     for dir in SURFACE_DIRS {
         fs::create_dir_all(surface.join(dir))?;
@@ -73,9 +357,7 @@ fn inspect_surface_lists_and_sorts_entries() -> color_eyre::eyre::Result<()> {
     let temp = TempDir::new()?;
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home)?;
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
     let surface = temp.path().join("Agent");
     for dir in SURFACE_DIRS {
         fs::create_dir_all(surface.join(dir))?;
@@ -116,9 +398,7 @@ fn execute_delete_removes_active_and_disabled_entries() -> color_eyre::eyre::Res
     let temp = TempDir::new()?;
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home)?;
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
     let surface = temp.path();
 
     // Create an active skill
@@ -159,12 +439,14 @@ fn execute_delete_removes_active_and_disabled_entries() -> color_eyre::eyre::Res
         links_dir_index: 0,
         links_entry_index: 0,
         links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        rules_source_index: 0,
         overview_dir_list_state: Default::default(),
         overview_enabled_list_state: Default::default(),
         overview_disabled_list_state: Default::default(),
         overview_unsynced_list_state: Default::default(),
         links_tool_list_state: Default::default(),
         links_detail_list_state: Default::default(),
+        rules_source_list_state: Default::default(),
     };
 
     // Delete active skill
@@ -195,10 +477,7 @@ fn sync_client_configs_writes_to_all_clients() -> color_eyre::eyre::Result<()> {
     let fake_home = temp.path().join("fake_home");
     std::fs::create_dir_all(&fake_home)?;
 
-    // Override HOME env var for this test
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
 
     let mut new_active_servers = std::collections::BTreeMap::new();
     new_active_servers.insert("github".to_owned(), serde_json::json!({"command": "npx"}));
@@ -233,10 +512,7 @@ fn detect_and_sync_unsynced_mcp_servers() -> color_eyre::eyre::Result<()> {
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home)?;
 
-    // Override HOME env var for this test
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
 
     let surface = temp.path().join("surface");
     fs::create_dir_all(&surface)?;
@@ -298,10 +574,7 @@ fn execute_delete_removes_mcp_servers() -> color_eyre::eyre::Result<()> {
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home)?;
 
-    // Override HOME env var for this test
-    unsafe {
-        std::env::set_var("HOME", &fake_home);
-    }
+    let _home = HomeOverride::set(&fake_home);
 
     let surface = temp.path().join("surface");
     fs::create_dir_all(&surface)?;
@@ -342,12 +615,14 @@ fn execute_delete_removes_mcp_servers() -> color_eyre::eyre::Result<()> {
         links_dir_index: 0,
         links_entry_index: 0,
         links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        rules_source_index: 0,
         overview_dir_list_state: Default::default(),
         overview_enabled_list_state: Default::default(),
         overview_disabled_list_state: Default::default(),
         overview_unsynced_list_state: Default::default(),
         links_tool_list_state: Default::default(),
         links_detail_list_state: Default::default(),
+        rules_source_list_state: Default::default(),
     };
 
     // Delete active server-a
@@ -407,6 +682,7 @@ fn test_repair_link_migration_conflict() -> color_eyre::eyre::Result<()> {
 
     let spec = agent_tools_manager::links::LinkSpec {
         tool: agent_tools_manager::links::ToolTarget::Claude,
+        kind: agent_tools_manager::links::LinkKind::Directory,
         link_path: link_path.clone(),
         target_path: target_path.clone(),
     };

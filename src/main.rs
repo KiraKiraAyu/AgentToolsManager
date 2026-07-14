@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use agent_tools_manager::bootstrap::init_surface;
 use agent_tools_manager::disable::{DisableKind, MoveReport, disable_entry, enable_entry};
-use agent_tools_manager::links::{ToolTarget, ensure_links};
+use agent_tools_manager::links::{ToolTarget, ensure_links, ensure_rule_links};
 
 use agent_tools_manager::paths::{expand_tilde, resolve_surface};
 use agent_tools_manager::status::{format_status, inspect_surface};
@@ -41,8 +41,16 @@ enum Command {
         json: bool,
     },
 
-    /// Create or repair whole-directory symlinks into Claude, Codex, and Gemini config dirs.
+    /// Create or repair shared directory and global-rule symlinks for all clients.
     Link {
+        #[arg(long = "tool", value_enum)]
+        tools: Vec<ToolArg>,
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Point each client's global Markdown rules file at the shared AGENTS.md.
+    UnifyRules {
         #[arg(long = "tool", value_enum)]
         tools: Vec<ToolArg>,
         #[arg(long)]
@@ -121,6 +129,14 @@ fn main() -> Result<()> {
             let home = agent_tools_manager::paths::home_dir()?;
             let selected_tools = tool_targets(&tools);
             let reports = ensure_links(&surface, &home, &selected_tools)?;
+            print_output(json, &reports, || {
+                agent_tools_manager::links::format_link_reports(&reports)
+            })?;
+        }
+        Command::UnifyRules { tools, json } => {
+            let home = agent_tools_manager::paths::home_dir()?;
+            let selected_tools = tool_targets(&tools);
+            let reports = ensure_rule_links(&surface, &home, &selected_tools)?;
             print_output(json, &reports, || {
                 agent_tools_manager::links::format_link_reports(&reports)
             })?;

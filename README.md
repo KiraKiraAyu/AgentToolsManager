@@ -7,6 +7,7 @@ It standardizes the workflow used in this workspace:
 
 - initialize an Agent surface from a source tree
 - create whole-directory symlinks into `~/.claude`, `~/.codex`, and `~/.gemini/settings.json`
+- share one global Markdown rules file across Claude Code, Codex, and Gemini
 - disable and enable tools without deleting them
 - import and sync unsynced MCP servers from client configurations
 - inspect the setup from a terminal UI
@@ -15,6 +16,7 @@ It standardizes the workflow used in this workspace:
 
 ```bash
 cargo run -- status
+cargo run -- unify-rules
 cargo run -- tui
 ```
 
@@ -23,6 +25,8 @@ Use a custom surface path:
 ```bash
 cargo run -- --surface ~/.agent-tools status
 ```
+
+Set `AGENT_TOOLS_HOME` only when the managed client home must be overridden.
 
 Initialize a surface on another device:
 
@@ -37,12 +41,32 @@ cargo run -- link
 AgentToolsManager status
 AgentToolsManager init --source ~/Tools/ecc
 AgentToolsManager link
+AgentToolsManager unify-rules
 AgentToolsManager disable skills old-skill
 AgentToolsManager enable skills old-skill
 AgentToolsManager tui
 ```
 
 Most commands support `--json` for scripting.
+
+## Unified Global Rules
+
+The managed source file is `~/.agent-tools/AGENTS.md`. The `unify-rules` command
+creates or repairs these file symlinks:
+
+- Claude Code: `~/.claude/CLAUDE.md`
+- Codex: `~/.codex/AGENTS.md`
+- Gemini: `~/.gemini/GEMINI.md`
+
+On first use, existing rule content is imported when the shared file is still
+at its generated default. Distinct files are merged into labeled sections.
+The originals are then moved to
+`~/.agent-tools/disabled/link-backups/<timestamp>/` before the symlinks are
+created. The regular `link` command also includes these global rule links.
+
+The TUI includes a `Rules` tab. When Claude, Codex, and Gemini contain different
+global rule content, the TUI opens this tab automatically. Select a readable
+client with Up/Down and press Enter or Space to make it the shared source.
 
 ## MCP Synchronization
 

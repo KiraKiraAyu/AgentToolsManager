@@ -4,11 +4,11 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Tabs, Wrap};
 
-use super::app::{ActiveModal, App, Pane};
+use super::app::{ActiveModal, App, LINKS_TAB, OVERVIEW_TAB, Pane, RULES_TAB};
 use super::modal::render_modal;
-use crate::links::{LinkState, ToolTarget};
+use crate::links::{LinkKind, LinkState, ToolTarget};
 
-pub const TABS: &[&str] = &["Overview", "Links"];
+pub const TABS: &[&str] = &["Overview", "Links", "Rules"];
 
 pub fn render(frame: &mut Frame<'_>, app: &mut App) {
     let chunks = Layout::default()
@@ -43,26 +43,30 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
     frame.render_widget(tabs, chunks[1]);
 
     match app.tab {
-        0 => render_overview(frame, chunks[2], app),
-        1 => render_links(frame, chunks[2], app),
+        OVERVIEW_TAB => render_overview(frame, chunks[2], app),
+        LINKS_TAB => render_links(frame, chunks[2], app),
+        RULES_TAB => render_rules(frame, chunks[2], app),
         _ => {}
     }
 
     let footer_text = if app.active_modal == ActiveModal::None {
         match app.tab {
-            0 => {
+            OVERVIEW_TAB => {
                 let current_dir = app.status.directories.get(app.overview_dir_index);
                 let is_mcp = current_dir.map(|d| d.name == "mcp").unwrap_or(false);
                 if is_mcp {
-                    " [1-2] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle/Sync | d Delete | f Refresh | q Quit "
+                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle/Sync | d Delete | f Refresh | q Quit "
                 } else {
-                    " [1-2] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle | d Delete | f Refresh | q Quit "
+                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle | d Delete | f Refresh | q Quit "
                 }
             }
-            1 => {
-                " [1-2] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | r Repair | f Refresh | q Quit "
+            LINKS_TAB => {
+                " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | r Repair | f Refresh | q Quit "
             }
-            _ => " [1-2] SelectTab | Tab/[] SwitchTab | f Refresh | q Quit ",
+            RULES_TAB => {
+                " [1-3] SelectTab | Tab/[] SwitchTab | Up/Down Select Source | Enter/Space Use Source | f Refresh | q Quit "
+            }
+            _ => " [1-3] SelectTab | Tab/[] SwitchTab | f Refresh | q Quit ",
         }
     } else {
         " Enter Submit/Confirm | Esc Cancel/Dismiss | Tab/Arrows Move Focus "
@@ -380,16 +384,19 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
                         format!("[{:?}]", link.state),
                         Style::default().fg(state_color),
                     ),
-                    match (
-                        (link.state == LinkState::WrongTarget
-                            || link.state == LinkState::NotSymlink),
-                        link.existing_count,
-                    ) {
-                        (true, Some(count)) => Span::styled(
-                            format!(" ({} existing entries)", count),
-                            Style::default().fg(Color::Yellow),
-                        ),
-                        _ => Span::raw(""),
+                    if link.state == LinkState::WrongTarget || link.state == LinkState::NotSymlink {
+                        match link.kind {
+                            LinkKind::Directory => Span::styled(
+                                format!(" ({} existing entries)", link.existing_count.unwrap_or(0)),
+                                Style::default().fg(Color::Yellow),
+                            ),
+                            LinkKind::File => Span::styled(
+                                " (existing file will be backed up)",
+                                Style::default().fg(Color::Yellow),
+                            ),
+                        }
+                    } else {
+                        Span::raw("")
                     },
                 ]),
                 Line::from(vec![Span::styled(
@@ -427,7 +434,7 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     };
 
     let right_block = Block::default()
-        .title(format!(" Directory Links: {:?} ", selected_tool))
+        .title(format!(" Managed Links: {:?} ", selected_tool))
         .borders(Borders::ALL)
         .border_style(right_border_style);
 
@@ -454,7 +461,23 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     );
 
     if needs_repair_explanation {
-        let explanation_text = vec![
+        let repair_steps = match selected_link.map(|link| link.kind) {
+            Some(LinkKind::File) => vec![
+                Line::from("1. Move the existing rules file into disabled/link-backups."),
+                Line::from("2. Create a file symlink pointing to the shared AGENTS.md."),
+            ],
+            _ => vec![
+                Line::from(format!(
+                    "1. Move all existing entries ({} found) into the surface directory.",
+                    selected_link
+                        .and_then(|link| link.existing_count)
+                        .unwrap_or(0)
+                )),
+                Line::from("2. Delete the old directory or incorrect symlink."),
+                Line::from("3. Create a symlink pointing to the surface directory."),
+            ],
+        };
+        let mut explanation_text = vec![
             Line::from(vec![
                 Span::styled(
                     "⚠️  This link needs repair! Press ",
@@ -470,13 +493,8 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
             ]),
             Line::from(""),
             Line::from("How it will be repaired:"),
-            Line::from(format!(
-                "1. Move all existing entries ({} found) from the old location to the surface target directory.",
-                selected_link.and_then(|l| l.existing_count).unwrap_or(0)
-            )),
-            Line::from("2. Delete the old directory or incorrect symlink."),
-            Line::from("3. Create a correct symlink pointing to the surface directory."),
         ];
+        explanation_text.extend(repair_steps);
 
         let explanation_para = Paragraph::new(explanation_text)
             .block(
@@ -488,4 +506,138 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
             .wrap(Wrap { trim: false });
         frame.render_widget(explanation_para, right_chunks[1]);
     }
+}
+
+fn render_rules(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(5)])
+        .split(area);
+
+    let rules = &app.status.global_rules;
+    let (summary, summary_color) = if rules.consistent {
+        (
+            "Consistent: all clients contain the same global rules".to_owned(),
+            Color::Green,
+        )
+    } else {
+        (
+            format!(
+                "Mismatch detected: {} distinct readable version(s)",
+                rules.distinct_versions
+            ),
+            Color::Yellow,
+        )
+    };
+    frame.render_widget(
+        Paragraph::new(summary)
+            .style(
+                Style::default()
+                    .fg(summary_color)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .block(Block::default().borders(Borders::ALL).title(" Status ")),
+        rows[0],
+    );
+
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
+        .split(rows[1]);
+
+    let source_items = rules
+        .sources
+        .iter()
+        .map(|source| {
+            let (label, color) = if !source.exists {
+                ("MISSING", Color::Red)
+            } else if !source.readable {
+                ("ERROR", Color::Red)
+            } else if source.managed_link && source.matches_shared {
+                ("MANAGED", Color::Green)
+            } else if source.matches_shared {
+                ("MATCH", Color::Cyan)
+            } else {
+                ("DIFF", Color::Yellow)
+            };
+            ListItem::new(vec![
+                Line::from(vec![
+                    Span::styled(
+                        format!("{:<8}", source.tool.name()),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("[{label}]"), Style::default().fg(color)),
+                ]),
+                Line::from(Span::styled(
+                    source.path.display().to_string(),
+                    Style::default().fg(Color::DarkGray),
+                )),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    app.rules_source_list_state
+        .select(Some(app.rules_source_index));
+    frame.render_stateful_widget(
+        List::new(source_items)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Client Sources "),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::Blue)
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> "),
+        columns[0],
+        &mut app.rules_source_list_state,
+    );
+
+    let detail = rules.sources.get(app.rules_source_index);
+    let detail_lines = if let Some(source) = detail {
+        let mut lines = vec![
+            Line::from(vec![
+                Span::styled("Path: ", Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw(source.path.display().to_string()),
+            ]),
+            Line::from(format!(
+                "Content: {} line(s), {} byte(s)",
+                source.lines, source.bytes
+            )),
+            Line::from(format!(
+                "Shared: {} | Link: {}",
+                if source.matches_shared {
+                    "matching"
+                } else {
+                    "different"
+                },
+                if source.managed_link {
+                    "managed"
+                } else {
+                    "independent"
+                }
+            )),
+            Line::from(""),
+        ];
+        if source.readable {
+            lines.extend(source.preview.lines().map(Line::from));
+        } else if let Some(error) = &source.error {
+            lines.push(Line::from(Span::styled(
+                error.clone(),
+                Style::default().fg(Color::Red),
+            )));
+        }
+        lines
+    } else {
+        vec![Line::from("No rule sources found")]
+    };
+    frame.render_widget(
+        Paragraph::new(detail_lines)
+            .block(Block::default().borders(Borders::ALL).title(" Preview "))
+            .wrap(Wrap { trim: false }),
+        columns[1],
+    );
 }

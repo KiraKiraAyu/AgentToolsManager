@@ -3,6 +3,7 @@ pub mod disable;
 pub mod links;
 pub mod mcp;
 pub mod paths;
+pub mod rules;
 pub mod status;
 pub mod tui;
 

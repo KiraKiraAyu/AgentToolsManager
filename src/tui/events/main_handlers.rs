@@ -3,23 +3,25 @@ use color_eyre::eyre::Result;
 use crate::links::{LinkState, ToolTarget};
 use crate::status::inspect_surface;
 use crate::tui::actions::{execute_disable, execute_enable};
-use crate::tui::app::{ActiveModal, App, Pane, clamp_indexes, kind_from_dir_name};
+use crate::tui::app::{
+    ActiveModal, App, LINKS_TAB, OVERVIEW_TAB, Pane, RULES_TAB, clamp_indexes, kind_from_dir_name,
+};
 
 pub fn handle_navigation_left(app: &mut App) {
-    if app.tab == 0 {
+    if app.tab == OVERVIEW_TAB {
         app.overview_pane_focused = match app.overview_pane_focused {
             Pane::FarRight => Pane::Right,
             Pane::Right => Pane::Middle,
             Pane::Middle => Pane::Left,
             Pane::Left => Pane::Left,
         };
-    } else if app.tab == 1 {
+    } else if app.tab == LINKS_TAB {
         app.links_pane_focused = Pane::Left;
     }
 }
 
 pub fn handle_navigation_right(app: &mut App) {
-    if app.tab == 0 {
+    if app.tab == OVERVIEW_TAB {
         let is_mcp = app
             .status
             .directories
@@ -38,13 +40,13 @@ pub fn handle_navigation_right(app: &mut App) {
             }
             Pane::FarRight => Pane::FarRight,
         };
-    } else if app.tab == 1 {
+    } else if app.tab == LINKS_TAB {
         app.links_pane_focused = Pane::Right;
     }
 }
 
 pub fn handle_navigation_up(app: &mut App) {
-    if app.tab == 0 {
+    if app.tab == OVERVIEW_TAB {
         match app.overview_pane_focused {
             Pane::Left => {
                 let len = app.status.directories.len();
@@ -92,7 +94,7 @@ pub fn handle_navigation_up(app: &mut App) {
                 }
             }
         }
-    } else if app.tab == 1 {
+    } else if app.tab == LINKS_TAB {
         match app.links_pane_focused {
             Pane::Left => {
                 if app.links_dir_index == 0 {
@@ -124,11 +126,20 @@ pub fn handle_navigation_up(app: &mut App) {
             }
             _ => {}
         }
+    } else if app.tab == RULES_TAB {
+        let len = app.status.global_rules.sources.len();
+        if len > 0 {
+            if app.rules_source_index == 0 {
+                app.rules_source_index = len - 1;
+            } else {
+                app.rules_source_index -= 1;
+            }
+        }
     }
 }
 
 pub fn handle_navigation_down(app: &mut App) {
-    if app.tab == 0 {
+    if app.tab == OVERVIEW_TAB {
         match app.overview_pane_focused {
             Pane::Left => {
                 let len = app.status.directories.len();
@@ -176,7 +187,7 @@ pub fn handle_navigation_down(app: &mut App) {
                 }
             }
         }
-    } else if app.tab == 1 {
+    } else if app.tab == LINKS_TAB {
         match app.links_pane_focused {
             Pane::Left => {
                 if app.links_dir_index + 1 < 3 {
@@ -208,11 +219,20 @@ pub fn handle_navigation_down(app: &mut App) {
             }
             _ => {}
         }
+    } else if app.tab == RULES_TAB {
+        let len = app.status.global_rules.sources.len();
+        if len > 0 {
+            if app.rules_source_index + 1 < len {
+                app.rules_source_index += 1;
+            } else {
+                app.rules_source_index = 0;
+            }
+        }
     }
 }
 
 pub fn handle_repair_link_action(app: &mut App) -> Result<()> {
-    if app.tab == 1 && app.links_pane_focused == Pane::Right {
+    if app.tab == LINKS_TAB && app.links_pane_focused == Pane::Right {
         let selected_tool = match app.links_dir_index {
             0 => ToolTarget::Claude,
             1 => ToolTarget::Codex,
@@ -240,7 +260,7 @@ pub fn handle_repair_link_action(app: &mut App) -> Result<()> {
                             app.active_modal = ActiveModal::Message {
                                 title: "Repair Success".to_owned(),
                                 message: format!(
-                                    "Successfully repaired link: {}\nAll existing entries have been moved to the surface directory.",
+                                    "Successfully repaired link: {}\nExisting content was preserved in the managed surface or its backup directory.",
                                     link.link_path.display()
                                 ),
                                 is_error: false,
@@ -262,7 +282,7 @@ pub fn handle_repair_link_action(app: &mut App) -> Result<()> {
 }
 
 pub fn handle_delete_action(app: &mut App) {
-    if app.tab == 0 {
+    if app.tab == OVERVIEW_TAB {
         match app.overview_pane_focused {
             Pane::Middle => {
                 let dir = &app.status.directories[app.overview_dir_index];
@@ -323,4 +343,27 @@ pub fn handle_space_action(app: &mut App) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+pub fn handle_rule_source_action(app: &mut App) {
+    if app.tab != RULES_TAB {
+        return;
+    }
+    let Some(source) = app.status.global_rules.sources.get(app.rules_source_index) else {
+        return;
+    };
+
+    if source.is_selectable() {
+        app.active_modal = ActiveModal::RuleSourceConfirm { tool: source.tool };
+    } else {
+        app.active_modal = ActiveModal::Message {
+            title: "Rules Source Unavailable".to_owned(),
+            message: format!(
+                "{} cannot be selected because its global rules file is missing or unreadable: {}",
+                source.tool.name(),
+                source.path.display()
+            ),
+            is_error: true,
+        };
+    }
 }

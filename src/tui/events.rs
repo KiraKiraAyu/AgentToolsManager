@@ -2,11 +2,11 @@ use std::io;
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
-use crossterm::event::{self, Event, KeyCode};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use super::app::{ActiveModal, App, clamp_indexes};
+use super::app::{ActiveModal, App, LINKS_TAB, OVERVIEW_TAB, RULES_TAB, clamp_indexes};
 use super::render::{TABS, render};
 use crate::status::inspect_surface;
 
@@ -15,9 +15,10 @@ mod modal_handlers;
 
 use main_handlers::{
     handle_delete_action, handle_navigation_down, handle_navigation_left, handle_navigation_right,
-    handle_navigation_up, handle_repair_link_action, handle_space_action,
+    handle_navigation_up, handle_repair_link_action, handle_rule_source_action,
+    handle_space_action,
 };
-use modal_handlers::handle_modal_delete_confirm;
+use modal_handlers::{handle_modal_delete_confirm, handle_modal_rule_source_confirm};
 
 pub fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
@@ -29,6 +30,9 @@ pub fn run_loop(
         if event::poll(Duration::from_millis(100))? {
             let ev = event::read()?;
             if let Event::Key(key) = ev {
+                if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+                    continue;
+                }
                 if app.active_modal != ActiveModal::None {
                     handle_modal_key(app, key.code)?;
                 } else if handle_main_key(app, key.code)? {
@@ -47,7 +51,7 @@ fn handle_main_key(app: &mut App, key: KeyCode) -> Result<bool> {
 
         // Tab switching
         KeyCode::Char('[') => {
-            app.tab = if app.tab == 0 {
+            app.tab = if app.tab == OVERVIEW_TAB {
                 TABS.len() - 1
             } else {
                 app.tab - 1
@@ -56,6 +60,9 @@ fn handle_main_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Char(']') | KeyCode::Tab => {
             app.tab = (app.tab + 1) % TABS.len();
         }
+        KeyCode::Char('1') => app.tab = OVERVIEW_TAB,
+        KeyCode::Char('2') => app.tab = LINKS_TAB,
+        KeyCode::Char('3') => app.tab = RULES_TAB,
 
         // Navigation
         KeyCode::Left => handle_navigation_left(app),
@@ -74,8 +81,11 @@ fn handle_main_key(app: &mut App, key: KeyCode) -> Result<bool> {
             app.status = inspect_surface(&app.surface)?;
             clamp_indexes(app);
         }
-        KeyCode::Char(' ') if app.tab == 0 => {
+        KeyCode::Char(' ') if app.tab == OVERVIEW_TAB => {
             handle_space_action(app)?;
+        }
+        KeyCode::Char(' ') | KeyCode::Enter if app.tab == RULES_TAB => {
+            handle_rule_source_action(app);
         }
         _ => {}
     }
@@ -95,6 +105,9 @@ fn handle_modal_key(app: &mut App, code: KeyCode) -> Result<()> {
             is_disabled,
         } => {
             handle_modal_delete_confirm(app, code, *kind, name, *is_disabled, &mut should_dismiss)?
+        }
+        ActiveModal::RuleSourceConfirm { tool } => {
+            handle_modal_rule_source_confirm(app, code, *tool, &mut should_dismiss)?
         }
         ActiveModal::Message { .. } => {
             if matches!(code, KeyCode::Esc | KeyCode::Enter) {

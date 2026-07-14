@@ -4,6 +4,7 @@ use color_eyre::eyre::Result;
 
 use super::app::{ActiveModal, App, clamp_indexes};
 use crate::disable::{DisableKind, disable_entry, enable_entry};
+use crate::links::ToolTarget;
 
 use crate::status::inspect_surface;
 
@@ -88,5 +89,31 @@ pub fn execute_delete(
     app.active_modal = ActiveModal::None;
     app.status = inspect_surface(&app.surface)?;
     clamp_indexes(app);
+    Ok(())
+}
+
+pub fn execute_rule_source_selection(app: &mut App, tool: ToolTarget) -> Result<()> {
+    let home = crate::paths::home_dir()?;
+    match crate::rules::select_source(&app.surface, &home, tool) {
+        Ok(_) => {
+            app.status = inspect_surface(&app.surface)?;
+            clamp_indexes(app);
+            app.active_modal = ActiveModal::Message {
+                title: "Global Rules Unified".to_owned(),
+                message: format!(
+                    "{} is now the shared global rules source for Claude, Codex, and Gemini.",
+                    tool.name()
+                ),
+                is_error: false,
+            };
+        }
+        Err(error) => {
+            app.active_modal = ActiveModal::Message {
+                title: "Rules Selection Error".to_owned(),
+                message: error.to_string(),
+                is_error: true,
+            };
+        }
+    }
     Ok(())
 }
