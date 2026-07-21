@@ -38,6 +38,7 @@ pub fn run(surface: PathBuf) -> Result<()> {
         links_entry_index: 0,
         links_pane_focused: Pane::Left,
         rules_source_index: 0,
+        show_descriptions: true,
         overview_dir_list_state: ratatui::widgets::ListState::default(),
         overview_enabled_list_state: ratatui::widgets::ListState::default(),
         overview_disabled_list_state: ratatui::widgets::ListState::default(),

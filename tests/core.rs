@@ -247,6 +247,7 @@ fn tui_rules_tab_renders_detected_mismatch() -> color_eyre::eyre::Result<()> {
         links_entry_index: 0,
         links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
         rules_source_index: 0,
+        show_descriptions: true,
         overview_dir_list_state: Default::default(),
         overview_enabled_list_state: Default::default(),
         overview_disabled_list_state: Default::default(),
@@ -440,6 +441,7 @@ fn execute_delete_removes_active_and_disabled_entries() -> color_eyre::eyre::Res
         links_entry_index: 0,
         links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
         rules_source_index: 0,
+        show_descriptions: true,
         overview_dir_list_state: Default::default(),
         overview_enabled_list_state: Default::default(),
         overview_disabled_list_state: Default::default(),
@@ -616,6 +618,7 @@ fn execute_delete_removes_mcp_servers() -> color_eyre::eyre::Result<()> {
         links_entry_index: 0,
         links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
         rules_source_index: 0,
+        show_descriptions: true,
         overview_dir_list_state: Default::default(),
         overview_enabled_list_state: Default::default(),
         overview_disabled_list_state: Default::default(),
@@ -706,5 +709,352 @@ fn test_repair_link_migration_conflict() -> color_eyre::eyre::Result<()> {
     let content_c = fs::read_to_string(target_path.join("file_c.txt"))?;
     assert_eq!(content_c, "content_c"); // Unchanged
 
+    Ok(())
+}
+
+#[test]
+fn frontmatter_description_extracts_plain_value() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let file = temp.path().join("SKILL.md");
+    fs::write(
+        &file,
+        "---\nname: demo\ndescription: Does useful things\n---\n# Demo\n",
+    )?;
+
+    let description = agent_tools_manager::descriptions::frontmatter_description(&file);
+    assert_eq!(description.as_deref(), Some("Does useful things"));
+    Ok(())
+}
+
+#[test]
+fn frontmatter_description_strips_quotes() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let file = temp.path().join("agent.md");
+    fs::write(
+        &file,
+        "---\nname: demo\ndescription: \"Quoted: with colon\"\n---\nbody\n",
+    )?;
+
+    let description = agent_tools_manager::descriptions::frontmatter_description(&file);
+    assert_eq!(description.as_deref(), Some("Quoted: with colon"));
+    Ok(())
+}
+
+#[test]
+fn frontmatter_description_returns_none_without_frontmatter() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let file = temp.path().join("plain.md");
+    fs::write(&file, "# Just a title\n\ndescription: not frontmatter\n")?;
+
+    assert_eq!(
+        agent_tools_manager::descriptions::frontmatter_description(&file),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn entry_description_reads_skill_md_and_agent_md() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let root = temp.path();
+
+    let skill_dir = root.join("skills").join("my-skill");
+    fs::create_dir_all(&skill_dir)?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\ndescription: Skill summary\n---\n",
+    )?;
+
+    let agents_dir = root.join("agents");
+    fs::create_dir_all(&agents_dir)?;
+    fs::write(
+        agents_dir.join("my-agent.md"),
+        "---\ndescription: Agent summary\n---\n",
+    )?;
+
+    assert_eq!(
+        agent_tools_manager::descriptions::entry_description(root, "skills", "my-skill").as_deref(),
+        Some("Skill summary")
+    );
+    assert_eq!(
+        agent_tools_manager::descriptions::entry_description(root, "agents", "my-agent.md")
+            .as_deref(),
+        Some("Agent summary")
+    );
+    assert_eq!(
+        agent_tools_manager::descriptions::entry_description(root, "hooks", "my-agent.md"),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn mcp_server_description_prefers_description_field() {
+    let config = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "some-server"],
+        "description": "A helpful server"
+    });
+    assert_eq!(
+        agent_tools_manager::descriptions::mcp_server_description(&config).as_deref(),
+        Some("A helpful server")
+    );
+}
+
+#[test]
+fn mcp_server_description_falls_back_to_command() {
+    let config = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "some-server"]
+    });
+    assert_eq!(
+        agent_tools_manager::descriptions::mcp_server_description(&config).as_deref(),
+        Some("npx -y some-server")
+    );
+}
+
+#[test]
+fn mcp_server_description_falls_back_to_url() {
+    let config = serde_json::json!({"url": "https://example.com/mcp"});
+    assert_eq!(
+        agent_tools_manager::descriptions::mcp_server_description(&config).as_deref(),
+        Some("https://example.com/mcp")
+    );
+}
+
+#[test]
+fn inspect_surface_collects_descriptions_for_skills_agents_and_mcp() -> color_eyre::eyre::Result<()>
+{
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home)?;
+    let _home = HomeOverride::set(&home);
+
+    let skill_dir = surface.join("skills").join("my-skill");
+    fs::create_dir_all(&skill_dir)?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\ndescription: Skill summary\n---\n",
+    )?;
+
+    let agents_dir = surface.join("agents");
+    fs::create_dir_all(&agents_dir)?;
+    fs::write(
+        agents_dir.join("my-agent.md"),
+        "---\ndescription: Agent summary\n---\n",
+    )?;
+
+    fs::write(
+        surface.join("mcp-servers.json"),
+        r#"{"mcpServers":{"server-a":{"command":"node","args":["srv.js"]}}}"#,
+    )?;
+
+    let status = inspect_surface(&surface)?;
+
+    let skills = status
+        .directories
+        .iter()
+        .find(|dir| dir.name == "skills")
+        .expect("skills directory");
+    let skill_index = skills
+        .entry_names
+        .iter()
+        .position(|name| name == "my-skill")
+        .expect("my-skill entry");
+    assert_eq!(
+        skills.entry_descriptions[skill_index].as_deref(),
+        Some("Skill summary")
+    );
+
+    let agents = status
+        .directories
+        .iter()
+        .find(|dir| dir.name == "agents")
+        .expect("agents directory");
+    let agent_index = agents
+        .entry_names
+        .iter()
+        .position(|name| name == "my-agent.md")
+        .expect("my-agent.md entry");
+    assert_eq!(
+        agents.entry_descriptions[agent_index].as_deref(),
+        Some("Agent summary")
+    );
+
+    assert_eq!(
+        status
+            .mcp
+            .server_descriptions
+            .get("server-a")
+            .map(String::as_str),
+        Some("node srv.js")
+    );
+    Ok(())
+}
+
+#[test]
+fn tui_overview_shows_descriptions_by_default_and_hides_when_toggled_off()
+-> color_eyre::eyre::Result<()> {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home)?;
+    let _home = HomeOverride::set(&home);
+
+    let skill_dir = surface.join("skills").join("my-skill");
+    fs::create_dir_all(&skill_dir)?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\ndescription: Skill summary visible\n---\n",
+    )?;
+
+    let status = inspect_surface(&surface)?;
+    let skills_index = status
+        .directories
+        .iter()
+        .position(|dir| dir.name == "skills")
+        .expect("skills directory");
+
+    let mut app = agent_tools_manager::tui::app::App {
+        surface: surface.clone(),
+        status,
+        tab: agent_tools_manager::tui::app::OVERVIEW_TAB,
+        active_modal: agent_tools_manager::tui::app::ActiveModal::None,
+        overview_dir_index: skills_index,
+        overview_entry_index: 0,
+        disabled_entry_index: 0,
+        unsynced_entry_index: 0,
+        overview_pane_focused: agent_tools_manager::tui::app::Pane::Middle,
+        links_dir_index: 0,
+        links_entry_index: 0,
+        links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        rules_source_index: 0,
+        show_descriptions: true,
+        overview_dir_list_state: Default::default(),
+        overview_enabled_list_state: Default::default(),
+        overview_disabled_list_state: Default::default(),
+        overview_unsynced_list_state: Default::default(),
+        links_tool_list_state: Default::default(),
+        links_detail_list_state: Default::default(),
+        rules_source_list_state: Default::default(),
+    };
+
+    let render_text =
+        |app: &mut agent_tools_manager::tui::app::App| -> color_eyre::eyre::Result<String> {
+            let backend = TestBackend::new(140, 40);
+            let mut terminal = Terminal::new(backend)?;
+            terminal.draw(|frame| agent_tools_manager::tui::render::render(frame, app))?;
+            Ok(terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>())
+        };
+
+    let shown = render_text(&mut app)?;
+    assert!(
+        shown.contains("Skill summary visible"),
+        "expected description to be rendered by default"
+    );
+
+    app.show_descriptions = false;
+    let hidden = render_text(&mut app)?;
+    assert!(
+        !hidden.contains("Skill summary visible"),
+        "expected description to be hidden when toggled off"
+    );
+    Ok(())
+}
+
+#[test]
+fn tui_overview_wraps_long_descriptions_without_indent() -> color_eyre::eyre::Result<()> {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home)?;
+    let _home = HomeOverride::set(&home);
+
+    let skill_dir = surface.join("skills").join("alpha-skill");
+    fs::create_dir_all(&skill_dir)?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\ndescription: alpha beta gamma delta epsilon zeta eta theta\n---\n",
+    )?;
+
+    let status = inspect_surface(&surface)?;
+    let skills_index = status
+        .directories
+        .iter()
+        .position(|dir| dir.name == "skills")
+        .expect("skills directory");
+
+    let mut app = agent_tools_manager::tui::app::App {
+        surface: surface.clone(),
+        status,
+        tab: agent_tools_manager::tui::app::OVERVIEW_TAB,
+        active_modal: agent_tools_manager::tui::app::ActiveModal::None,
+        overview_dir_index: skills_index,
+        overview_entry_index: 0,
+        disabled_entry_index: 0,
+        unsynced_entry_index: 0,
+        overview_pane_focused: agent_tools_manager::tui::app::Pane::Middle,
+        links_dir_index: 0,
+        links_entry_index: 0,
+        links_pane_focused: agent_tools_manager::tui::app::Pane::Left,
+        rules_source_index: 0,
+        show_descriptions: true,
+        overview_dir_list_state: Default::default(),
+        overview_enabled_list_state: Default::default(),
+        overview_disabled_list_state: Default::default(),
+        overview_unsynced_list_state: Default::default(),
+        links_tool_list_state: Default::default(),
+        links_detail_list_state: Default::default(),
+        rules_source_list_state: Default::default(),
+    };
+
+    let width = 80;
+    let backend = TestBackend::new(width, 40);
+    let mut terminal = Terminal::new(backend)?;
+    terminal.draw(|frame| agent_tools_manager::tui::render::render(frame, &mut app))?;
+
+    let buffer = terminal.backend().buffer();
+    let rows = (0..40)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer.cell((x, y)).map(|cell| cell.symbol()).unwrap_or(" "))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+
+    // The long description must wrap: both segments appear, on different rows
+    let first_row = rows
+        .iter()
+        .position(|row| row.contains("alpha beta gamma delta"))
+        .expect("first wrapped segment");
+    let second_row = rows
+        .iter()
+        .position(|row| row.contains("epsilon zeta eta theta"))
+        .expect("second wrapped segment");
+    assert_ne!(first_row, second_row, "description should wrap to two rows");
+
+    // The description must align with the entry name (no extra indent)
+    let name_row = rows
+        .iter()
+        .find(|row| row.contains("alpha-skill"))
+        .expect("entry name row");
+    let name_x = name_row.find("alpha-skill").expect("name column");
+    let desc_x = rows[first_row]
+        .find("alpha beta gamma delta")
+        .expect("description column");
+    assert_eq!(
+        name_x, desc_x,
+        "description should start at the same column as the entry name"
+    );
     Ok(())
 }

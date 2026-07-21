@@ -31,6 +31,9 @@ pub struct App {
     // Global rules source navigation state
     pub rules_source_index: usize,
 
+    // Whether to show entry descriptions (skills/agents/mcp) in the overview
+    pub show_descriptions: bool,
+
     // Persistent ListStates for scrolling
     pub overview_dir_list_state: ListState,
     pub overview_enabled_list_state: ListState,

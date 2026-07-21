@@ -77,6 +77,9 @@ fn handle_main_key(app: &mut App, key: KeyCode) -> Result<bool> {
         KeyCode::Char('d') | KeyCode::Char('D') => {
             handle_delete_action(app);
         }
+        KeyCode::Char('i') | KeyCode::Char('I') => {
+            app.show_descriptions = !app.show_descriptions;
+        }
         KeyCode::Char('f') | KeyCode::Char('F') => {
             app.status = inspect_surface(&app.surface)?;
             clamp_indexes(app);

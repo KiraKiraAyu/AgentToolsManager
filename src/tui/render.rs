@@ -55,9 +55,9 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
                 let current_dir = app.status.directories.get(app.overview_dir_index);
                 let is_mcp = current_dir.map(|d| d.name == "mcp").unwrap_or(false);
                 if is_mcp {
-                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle/Sync | d Delete | f Refresh | q Quit "
+                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle/Sync | d Delete | i Desc | f Refresh | q Quit "
                 } else {
-                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle | d Delete | f Refresh | q Quit "
+                    " [1-3] SelectTab | Tab/[] SwitchTab | Left/Right SwitchCol | Up/Down Scroll | Space Toggle | d Delete | i Desc | f Refresh | q Quit "
                 }
             }
             LINKS_TAB => {
@@ -80,6 +80,30 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
     frame.render_widget(footer, chunks[3]);
 
     render_modal(frame, app);
+}
+
+/// Usable text width for wrapped descriptions inside a bordered list column:
+/// subtract the two border cells and the two-cell highlight symbol shift.
+fn description_wrap_width(area: Rect) -> usize {
+    usize::from(area.width).saturating_sub(4).max(1)
+}
+
+fn entry_list_item(
+    name: &str,
+    description: Option<&str>,
+    show_descriptions: bool,
+    width: usize,
+) -> ListItem<'static> {
+    let mut lines = vec![Line::from(name.to_owned())];
+    if show_descriptions && let Some(description) = description {
+        for wrapped in textwrap::wrap(description, width.max(1)) {
+            lines.push(Line::from(Span::styled(
+                wrapped.into_owned(),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+    }
+    ListItem::new(lines)
 }
 
 fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
@@ -160,7 +184,18 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     let enabled_items = selected_dir
         .entry_names
         .iter()
-        .map(|name| ListItem::new(name.clone()))
+        .enumerate()
+        .map(|(index, name)| {
+            entry_list_item(
+                name,
+                selected_dir
+                    .entry_descriptions
+                    .get(index)
+                    .and_then(Option::as_deref),
+                app.show_descriptions,
+                description_wrap_width(chunks[1]),
+            )
+        })
         .collect::<Vec<_>>();
 
     let middle_block = Block::default()
@@ -207,7 +242,18 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     let disabled_items = selected_disable_dir
         .entry_names
         .iter()
-        .map(|name| ListItem::new(name.clone()))
+        .enumerate()
+        .map(|(index, name)| {
+            entry_list_item(
+                name,
+                selected_disable_dir
+                    .entry_descriptions
+                    .get(index)
+                    .and_then(Option::as_deref),
+                app.show_descriptions,
+                description_wrap_width(chunks[2]),
+            )
+        })
         .collect::<Vec<_>>();
 
     let right_block = Block::default()
@@ -256,7 +302,18 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
             .mcp
             .unsynced_servers
             .iter()
-            .map(|(name, sources, _)| ListItem::new(format!("{} ({})", name, sources.join(", "))))
+            .map(|(name, sources, _)| {
+                entry_list_item(
+                    &format!("{} ({})", name, sources.join(", ")),
+                    app.status
+                        .mcp
+                        .server_descriptions
+                        .get(name)
+                        .map(String::as_str),
+                    app.show_descriptions,
+                    description_wrap_width(chunks[3]),
+                )
+            })
             .collect::<Vec<_>>();
 
         let far_right_block = Block::default()

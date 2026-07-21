@@ -13,6 +13,7 @@ pub struct McpStatus {
     pub active_servers: Vec<String>,
     pub candidate_servers: Vec<String>,
     pub unsynced_servers: Vec<(String, Vec<String>, Value)>,
+    pub server_descriptions: BTreeMap<String, String>,
     pub issues: Vec<String>,
 }
 
@@ -107,12 +108,18 @@ pub fn inspect(surface: &Path) -> McpStatus {
     let mut status = McpStatus::default();
 
     match read_config(&surface.join(ACTIVE_MCP_FILE)) {
-        Ok(config) => status.active_servers = keys(&config.mcp_servers),
+        Ok(config) => {
+            status.active_servers = keys(&config.mcp_servers);
+            collect_descriptions(&mut status, &config.mcp_servers);
+        }
         Err(error) => status.issues.push(format!("{ACTIVE_MCP_FILE}: {error}")),
     }
 
     match read_config(&surface.join(DISABLE_MCP_FILE)) {
-        Ok(config) => status.candidate_servers = keys(&config.mcp_servers),
+        Ok(config) => {
+            status.candidate_servers = keys(&config.mcp_servers);
+            collect_descriptions(&mut status, &config.mcp_servers);
+        }
         Err(error) => {
             let path = surface.join(DISABLE_MCP_FILE);
             if path.exists() {
@@ -123,8 +130,27 @@ pub fn inspect(surface: &Path) -> McpStatus {
 
     status.unsynced_servers =
         detect_unsynced_servers(&status.active_servers, &status.candidate_servers);
+    for (name, _, config) in &status.unsynced_servers {
+        if let Some(description) = crate::descriptions::mcp_server_description(config) {
+            status
+                .server_descriptions
+                .entry(name.clone())
+                .or_insert(description);
+        }
+    }
 
     status
+}
+
+fn collect_descriptions(status: &mut McpStatus, servers: &BTreeMap<String, Value>) {
+    for (name, config) in servers {
+        if let Some(description) = crate::descriptions::mcp_server_description(config) {
+            status
+                .server_descriptions
+                .entry(name.clone())
+                .or_insert(description);
+        }
+    }
 }
 
 pub fn sync_client_configs(new_active_servers: &BTreeMap<String, Value>) -> Result<()> {

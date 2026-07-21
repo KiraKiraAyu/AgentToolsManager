@@ -26,6 +26,7 @@ pub struct DirectoryStatus {
     pub exists: bool,
     pub entries: usize,
     pub entry_names: Vec<String>,
+    pub entry_descriptions: Vec<Option<String>>,
 }
 
 impl SurfaceStatus {
@@ -87,6 +88,11 @@ pub fn inspect_surface(surface: &Path) -> Result<SurfaceStatus> {
         exists: true,
         entries: mcp.active_servers.len(),
         entry_names: mcp.active_servers.clone(),
+        entry_descriptions: mcp
+            .active_servers
+            .iter()
+            .map(|name| mcp.server_descriptions.get(name).cloned())
+            .collect(),
     });
 
     disable.push(DirectoryStatus {
@@ -95,6 +101,11 @@ pub fn inspect_surface(surface: &Path) -> Result<SurfaceStatus> {
         exists: true,
         entries: mcp.candidate_servers.len(),
         entry_names: mcp.candidate_servers.clone(),
+        entry_descriptions: mcp
+            .candidate_servers
+            .iter()
+            .map(|name| mcp.server_descriptions.get(name).cloned())
+            .collect(),
     });
 
     let mut issues = Vec::new();
@@ -137,12 +148,17 @@ fn inspect_directory(root: &Path, name: &str) -> Result<DirectoryStatus> {
         entry_names.sort();
     }
     let entries = entry_names.len();
+    let entry_descriptions = entry_names
+        .iter()
+        .map(|entry| crate::descriptions::entry_description(root, name, entry))
+        .collect();
     Ok(DirectoryStatus {
         name: name.to_owned(),
         path,
         exists,
         entries,
         entry_names,
+        entry_descriptions,
     })
 }
 

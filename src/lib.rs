@@ -1,4 +1,5 @@
 pub mod bootstrap;
+pub mod descriptions;
 pub mod disable;
 pub mod links;
 pub mod mcp;
