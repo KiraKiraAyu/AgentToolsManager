@@ -508,6 +508,78 @@ fn sync_client_configs_writes_to_all_clients() -> color_eyre::eyre::Result<()> {
 }
 
 #[test]
+fn startup_sync_adds_only_missing_mcp_servers() -> color_eyre::eyre::Result<()> {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let fake_home = temp.path().join("fake_home");
+    fs::create_dir_all(fake_home.join(".codex"))?;
+    let _home = HomeOverride::set(&fake_home);
+
+    let surface = temp.path().join("surface");
+    fs::create_dir_all(&surface)?;
+    fs::write(
+        surface.join("mcp-servers.json"),
+        r#"{"mcpServers":{"github":{"command":"npx"}}}"#,
+    )?;
+    fs::write(
+        fake_home.join(".codex/config.toml"),
+        "model = \"gpt-5\"\n\n[mcp_servers.local]\ncommand = \"local\"\n",
+    )?;
+    fs::write(
+        fake_home.join(".claude.json"),
+        r#"{"mcpServers":{"local":{"command":"local"}}}"#,
+    )?;
+
+    agent_tools_manager::mcp::sync_missing_surface_mcp_servers(&surface)?;
+
+    let codex: toml::Value =
+        toml::from_str(&fs::read_to_string(fake_home.join(".codex/config.toml"))?)?;
+    assert!(
+        codex
+            .get("mcp_servers")
+            .and_then(|v| v.get("local"))
+            .is_some()
+    );
+    assert!(
+        codex
+            .get("mcp_servers")
+            .and_then(|v| v.get("github"))
+            .is_some()
+    );
+    assert_eq!(
+        codex.get("model").and_then(toml::Value::as_str),
+        Some("gpt-5")
+    );
+
+    let claude: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(fake_home.join(".claude.json"))?)?;
+    assert!(
+        claude
+            .get("mcpServers")
+            .and_then(|v| v.get("local"))
+            .is_some()
+    );
+    assert!(
+        claude
+            .get("mcpServers")
+            .and_then(|v| v.get("github"))
+            .is_some()
+    );
+
+    let gemini: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+        fake_home.join(".gemini/settings.json"),
+    )?)?;
+    assert!(
+        gemini
+            .get("mcpServers")
+            .and_then(|v| v.get("github"))
+            .is_some()
+    );
+
+    Ok(())
+}
+
+#[test]
 fn detect_and_sync_unsynced_mcp_servers() -> color_eyre::eyre::Result<()> {
     let _lock = ENV_LOCK.lock().unwrap();
     let temp = TempDir::new()?;

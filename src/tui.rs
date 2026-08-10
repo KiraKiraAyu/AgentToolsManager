@@ -23,6 +23,8 @@ pub fn run(surface: PathBuf) -> Result<()> {
     let home = crate::paths::home_dir()?;
     crate::links::ensure_shared_rules_file(&surface)?;
     let _ = crate::links::ensure_silent_missing_links(&surface, &home);
+    let _ = inspect_surface(&surface)?;
+    crate::mcp::sync_missing_surface_mcp_servers(&surface)?;
     let status = inspect_surface(&surface)?;
     let mut app = App {
         surface,

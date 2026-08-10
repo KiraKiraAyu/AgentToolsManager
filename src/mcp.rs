@@ -221,6 +221,93 @@ pub fn sync_client_configs(new_active_servers: &BTreeMap<String, Value>) -> Resu
     Ok(())
 }
 
+pub fn sync_missing_surface_mcp_servers(surface: &Path) -> Result<()> {
+    let active_path = surface.join(ACTIVE_MCP_FILE);
+    let active_config = read_config(&active_path)?;
+    if active_config.mcp_servers.is_empty() {
+        return Ok(());
+    }
+
+    let home = crate::paths::home_dir()?;
+    sync_missing_json_client(&home.join(".claude.json"), &active_config.mcp_servers)?;
+    sync_missing_json_client(
+        &home.join(".gemini").join("settings.json"),
+        &active_config.mcp_servers,
+    )?;
+    sync_missing_codex_client(
+        &home.join(".codex").join("config.toml"),
+        &active_config.mcp_servers,
+    )?;
+    Ok(())
+}
+
+fn sync_missing_json_client(path: &Path, active_servers: &BTreeMap<String, Value>) -> Result<()> {
+    let mut root = if path.exists() {
+        let raw = std::fs::read_to_string(path)?;
+        serde_json::from_str(&raw)?
+    } else {
+        json!({})
+    };
+    let root_map = root
+        .as_object_mut()
+        .ok_or_else(|| eyre!("MCP config root must be a JSON object: {}", path.display()))?;
+    let servers = root_map
+        .entry("mcpServers".to_owned())
+        .or_insert_with(|| json!({}));
+    let servers_map = servers
+        .as_object_mut()
+        .ok_or_else(|| eyre!("mcpServers must be a JSON object: {}", path.display()))?;
+
+    let mut changed = false;
+    for (name, config) in active_servers {
+        if !servers_map.contains_key(name) {
+            servers_map.insert(name.clone(), config.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&root)? + "\n")?;
+    }
+    Ok(())
+}
+
+fn sync_missing_codex_client(path: &Path, active_servers: &BTreeMap<String, Value>) -> Result<()> {
+    let mut root = if path.exists() {
+        let raw = std::fs::read_to_string(path)?;
+        toml::from_str(&raw)?
+    } else {
+        toml::Value::Table(toml::map::Map::new())
+    };
+    let root_map = root
+        .as_table_mut()
+        .ok_or_else(|| eyre!("MCP config root must be a TOML table: {}", path.display()))?;
+    let servers = root_map
+        .entry("mcp_servers".to_owned())
+        .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+    let servers_map = servers
+        .as_table_mut()
+        .ok_or_else(|| eyre!("mcp_servers must be a TOML table: {}", path.display()))?;
+
+    let mut changed = false;
+    for (name, config) in active_servers {
+        if !servers_map.contains_key(name) {
+            let server: toml::Value = serde_json::from_value(config.clone())?;
+            servers_map.insert(name.clone(), server);
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(&root)? + "\n")?;
+    }
+    Ok(())
+}
+
 fn read_config_or_default(path: &Path) -> Result<McpConfig> {
     if path.exists() {
         read_config(path)
