@@ -6,7 +6,7 @@ Codex, and Gemini.
 It standardizes the workflow used in this workspace:
 
 - initialize an Agent surface from a source tree
-- create whole-directory symlinks into `~/.claude`, `~/.codex`, and `~/.gemini/settings.json`
+- create whole-directory symlinks into `~/.claude`, `~/.codex`, and `~/.gemini/config`
 - share one global Markdown rules file across Claude Code, Codex, and Gemini
 - disable and enable tools without deleting them
 - import and sync unsynced MCP servers from client configurations

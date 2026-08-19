@@ -63,7 +63,11 @@ pub fn detect_unsynced_servers(
     if let Ok(home) = crate::paths::home_dir() {
         let targets = vec![
             (home.join(".claude.json"), "Claude", true),
-            (home.join(".gemini").join("settings.json"), "Gemini", true),
+            (
+                home.join(".gemini").join("config").join("mcp_config.json"),
+                "Gemini",
+                true,
+            ),
             (home.join(".codex").join("config.toml"), "Codex", false),
         ];
 
@@ -178,8 +182,8 @@ pub fn sync_client_configs(new_active_servers: &BTreeMap<String, Value>) -> Resu
         serde_json::to_string_pretty(&claude_json)? + "\n",
     )?;
 
-    // 2. Gemini (~/.gemini/settings.json)
-    let gemini_path = home.join(".gemini").join("settings.json");
+    // 2. Gemini (~/.gemini/config/mcp_config.json)
+    let gemini_path = home.join(".gemini").join("config").join("mcp_config.json");
     let mut gemini_json = if gemini_path.exists() {
         let raw = std::fs::read_to_string(&gemini_path)?;
         serde_json::from_str(&raw).unwrap_or_else(|_| json!({}))
@@ -231,7 +235,7 @@ pub fn sync_missing_surface_mcp_servers(surface: &Path) -> Result<()> {
     let home = crate::paths::home_dir()?;
     sync_missing_json_client(&home.join(".claude.json"), &active_config.mcp_servers)?;
     sync_missing_json_client(
-        &home.join(".gemini").join("settings.json"),
+        &home.join(".gemini").join("config").join("mcp_config.json"),
         &active_config.mcp_servers,
     )?;
     sync_missing_codex_client(

@@ -493,7 +493,7 @@ fn sync_client_configs_writes_to_all_clients() -> color_eyre::eyre::Result<()> {
     assert!(claude_content.contains("github"));
 
     // Check Gemini config
-    let gemini_file = fake_home.join(".gemini/settings.json");
+    let gemini_file = fake_home.join(".gemini/config/mcp_config.json");
     assert!(gemini_file.exists());
     let gemini_content = fs::read_to_string(gemini_file)?;
     assert!(gemini_content.contains("github"));
@@ -567,7 +567,7 @@ fn startup_sync_adds_only_missing_mcp_servers() -> color_eyre::eyre::Result<()> 
     );
 
     let gemini: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-        fake_home.join(".gemini/settings.json"),
+        fake_home.join(".gemini/config/mcp_config.json"),
     )?)?;
     assert!(
         gemini
