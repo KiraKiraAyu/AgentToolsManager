@@ -51,7 +51,7 @@ fn global_rule_specs_use_each_clients_expected_file_name() {
     let home = Path::new("home");
     let specs = rule_specs_for(surface, home, &[]);
 
-    assert_eq!(specs.len(), 3);
+    assert_eq!(specs.len(), 4);
     assert!(specs.iter().all(|spec| spec.kind == LinkKind::File));
     assert!(
         specs
@@ -72,6 +72,11 @@ fn global_rule_specs_use_each_clients_expected_file_name() {
         specs
             .iter()
             .any(|spec| spec.link_path == home.join(".gemini/GEMINI.md"))
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|spec| spec.link_path == home.join(".pi/agent/AGENTS.md"))
     );
 }
 
@@ -131,7 +136,7 @@ fn unify_rules_merges_distinct_existing_rule_files() -> color_eyre::eyre::Result
 }
 
 #[test]
-fn selecting_a_rule_source_replaces_all_three_client_versions() -> color_eyre::eyre::Result<()> {
+fn selecting_a_rule_source_replaces_all_client_versions() -> color_eyre::eyre::Result<()> {
     let temp = TempDir::new()?;
     let surface = temp.path().join("surface");
     let home = temp.path().join("home");
@@ -139,10 +144,12 @@ fn selecting_a_rule_source_replaces_all_three_client_versions() -> color_eyre::e
     fs::create_dir_all(home.join(".claude"))?;
     fs::create_dir_all(home.join(".codex"))?;
     fs::create_dir_all(home.join(".gemini"))?;
+    fs::create_dir_all(home.join(".pi/agent"))?;
     fs::write(surface.join("AGENTS.md"), "old shared rule\n")?;
     fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
     fs::write(home.join(".codex/AGENTS.md"), "Codex rule\n")?;
     fs::write(home.join(".gemini/GEMINI.md"), "Claude rule\n")?;
+    fs::write(home.join(".pi/agent/AGENTS.md"), "Claude rule\n")?;
 
     let before = inspect_rules(&surface, &home);
     assert!(!before.consistent);
@@ -158,6 +165,7 @@ fn selecting_a_rule_source_replaces_all_three_client_versions() -> color_eyre::e
         home.join(".claude/CLAUDE.md"),
         home.join(".codex/AGENTS.md"),
         home.join(".gemini/GEMINI.md"),
+        home.join(".pi/agent/AGENTS.md"),
     ] {
         assert!(fs::symlink_metadata(&path)?.file_type().is_symlink());
         assert_eq!(fs::read_to_string(path)?, "Codex rule\n");
@@ -174,10 +182,12 @@ fn selecting_a_rule_source_rolls_back_every_client_on_failure() -> color_eyre::e
     fs::create_dir_all(&surface)?;
     fs::create_dir_all(home.join(".claude"))?;
     fs::create_dir_all(home.join(".gemini"))?;
+    fs::create_dir_all(home.join(".pi/agent"))?;
     fs::write(surface.join("AGENTS.md"), "old shared rule\n")?;
     fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
     fs::write(home.join(".codex"), "parent path blocker\n")?;
     fs::write(home.join(".gemini/GEMINI.md"), "Gemini rule\n")?;
+    fs::write(home.join(".pi/agent/AGENTS.md"), "Pi rule\n")?;
 
     assert!(select_source(&surface, &home, ToolTarget::Claude).is_err());
 
@@ -197,6 +207,10 @@ fn selecting_a_rule_source_rolls_back_every_client_on_failure() -> color_eyre::e
     assert_eq!(
         fs::read_to_string(home.join(".gemini/GEMINI.md"))?,
         "Gemini rule\n"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join(".pi/agent/AGENTS.md"))?,
+        "Pi rule\n"
     );
     assert_eq!(
         fs::read_to_string(home.join(".codex"))?,
@@ -226,10 +240,12 @@ fn tui_rules_tab_renders_detected_mismatch() -> color_eyre::eyre::Result<()> {
     fs::create_dir_all(home.join(".claude"))?;
     fs::create_dir_all(home.join(".codex"))?;
     fs::create_dir_all(home.join(".gemini"))?;
+    fs::create_dir_all(home.join(".pi/agent"))?;
     fs::write(surface.join("AGENTS.md"), "shared rule\n")?;
     fs::write(home.join(".claude/CLAUDE.md"), "Claude rule\n")?;
     fs::write(home.join(".codex/AGENTS.md"), "Codex rule\n")?;
     fs::write(home.join(".gemini/GEMINI.md"), "Gemini rule\n")?;
+    fs::write(home.join(".pi/agent/AGENTS.md"), "Pi rule\n")?;
     let _home = HomeOverride::set(&home);
 
     let status = inspect_surface(&surface)?;
@@ -271,6 +287,7 @@ fn tui_rules_tab_renders_detected_mismatch() -> color_eyre::eyre::Result<()> {
     assert!(rendered.contains("Claude"));
     assert!(rendered.contains("Codex"));
     assert!(rendered.contains("Gemini"));
+    assert!(rendered.contains("Pi"));
     Ok(())
 }
 
@@ -299,6 +316,36 @@ fn cli_unify_rules_creates_the_shared_file_and_client_link() -> color_eyre::eyre
     );
     assert_eq!(
         fs::read_link(home.join(".claude/CLAUDE.md"))?,
+        surface.join("AGENTS.md")
+    );
+    Ok(())
+}
+
+#[test]
+fn cli_unify_rules_creates_pi_link() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    fs::create_dir_all(home.join(".pi/agent"))?;
+    fs::write(home.join(".pi/agent/AGENTS.md"), "pi rule\n")?;
+
+    let mut cmd = Command::cargo_bin("AgentToolsManager")?;
+    cmd.env(agent_tools_manager::paths::HOME_OVERRIDE_ENV, &home)
+        .arg("--surface")
+        .arg(&surface)
+        .arg("unify-rules")
+        .arg("--tool")
+        .arg("pi")
+        .assert()
+        .success()
+        .stdout(contains("AGENTS.md"));
+
+    assert_eq!(
+        fs::read_to_string(surface.join("AGENTS.md"))?,
+        "pi rule\n"
+    );
+    assert_eq!(
+        fs::read_link(home.join(".pi/agent/AGENTS.md"))?,
         surface.join("AGENTS.md")
     );
     Ok(())
@@ -504,6 +551,12 @@ fn sync_client_configs_writes_to_all_clients() -> color_eyre::eyre::Result<()> {
     let codex_content = fs::read_to_string(codex_file)?;
     assert!(codex_content.contains("github"));
 
+    // Check Pi config
+    let pi_file = fake_home.join(".pi/agent/mcp.json");
+    assert!(pi_file.exists());
+    let pi_content = fs::read_to_string(pi_file)?;
+    assert!(pi_content.contains("github"));
+
     Ok(())
 }
 
@@ -576,6 +629,16 @@ fn startup_sync_adds_only_missing_mcp_servers() -> color_eyre::eyre::Result<()> 
             .is_some()
     );
 
+    let pi: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+        fake_home.join(".pi/agent/mcp.json"),
+    )?)?;
+    assert!(
+        pi
+            .get("mcpServers")
+            .and_then(|v| v.get("github"))
+            .is_some()
+    );
+
     Ok(())
 }
 
@@ -637,6 +700,66 @@ fn detect_and_sync_unsynced_mcp_servers() -> color_eyre::eyre::Result<()> {
             .contains(&"external-server".to_owned())
     );
     assert_eq!(updated_status.mcp.unsynced_servers.len(), 0); // No longer unsynced
+
+    Ok(())
+}
+
+#[test]
+fn detect_and_sync_unsynced_mcp_servers_from_pi() -> color_eyre::eyre::Result<()> {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new()?;
+    let fake_home = temp.path().join("fake_home");
+    fs::create_dir_all(fake_home.join(".pi/agent"))?;
+
+    let _home = HomeOverride::set(&fake_home);
+
+    let surface = temp.path().join("surface");
+    fs::create_dir_all(&surface)?;
+
+    for dir in SURFACE_DIRS {
+        fs::create_dir_all(surface.join(dir))?;
+    }
+    fs::write(surface.join("mcp-servers.json"), r#"{"mcpServers":{}}"#)?;
+    fs::create_dir_all(surface.join("disabled"))?;
+    fs::write(
+        surface.join("disabled/mcp-servers.json"),
+        r#"{"mcpServers":{}}"#,
+    )?;
+
+    // Create a mock external config in ~/.pi/agent/mcp.json
+    let pi_file = fake_home.join(".pi/agent/mcp.json");
+    fs::write(
+        &pi_file,
+        r#"{
+  "mcpServers": {
+    "pi-server": {
+      "command": "python",
+      "args": ["server.py"]
+    }
+  }
+}
+"#,
+    )?;
+
+    // Check if detected as unsynced
+    let status = inspect_surface(&surface)?;
+    assert_eq!(status.mcp.unsynced_servers.len(), 1);
+    let (name, sources, config) = &status.mcp.unsynced_servers[0];
+    assert_eq!(name, "pi-server");
+    assert_eq!(sources, &vec!["Pi".to_owned()]);
+    assert_eq!(config.get("command").unwrap().as_str().unwrap(), "python");
+
+    // Import/sync it
+    agent_tools_manager::mcp::import_unsynced_server(&surface, name, config.clone())?;
+
+    let updated_status = inspect_surface(&surface)?;
+    assert!(
+        updated_status
+            .mcp
+            .candidate_servers
+            .contains(&"pi-server".to_owned())
+    );
+    assert_eq!(updated_status.mcp.unsynced_servers.len(), 0);
 
     Ok(())
 }
@@ -1128,5 +1251,68 @@ fn tui_overview_wraps_long_descriptions_without_indent() -> color_eyre::eyre::Re
         name_x, desc_x,
         "description should start at the same column as the entry name"
     );
+    Ok(())
+}
+
+#[test]
+fn pi_link_specs_only_include_supported_skills_directory_and_rules() {
+    let surface = Path::new("surface");
+    let home = Path::new("home");
+    let specs = ToolTarget::Pi.link_specs(home, surface);
+
+    assert_eq!(specs.len(), 2);
+    let dir_specs: Vec<_> = specs
+        .iter()
+        .filter(|s| s.kind == LinkKind::Directory)
+        .collect();
+    let file_specs: Vec<_> = specs.iter().filter(|s| s.kind == LinkKind::File).collect();
+
+    assert_eq!(dir_specs.len(), 1);
+    assert_eq!(dir_specs[0].link_path, home.join(".pi/agent/skills"));
+    assert_eq!(dir_specs[0].target_path, surface.join("skills"));
+
+    assert_eq!(file_specs.len(), 1);
+    assert_eq!(file_specs[0].link_path, home.join(".pi/agent/AGENTS.md"));
+    assert_eq!(file_specs[0].target_path, surface.join("AGENTS.md"));
+}
+
+#[test]
+fn cleanup_obsolete_links_removes_unsupported_pi_symlinks() -> color_eyre::eyre::Result<()> {
+    let temp = TempDir::new()?;
+    let surface = temp.path().join("surface");
+    let home = temp.path().join("home");
+    for dir in SURFACE_DIRS {
+        fs::create_dir_all(surface.join(dir))?;
+    }
+    fs::create_dir_all(home.join(".pi/agent"))?;
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(surface.join("hooks"), home.join(".pi/agent/hooks"))?;
+        std::os::unix::fs::symlink(surface.join("agents"), home.join(".pi/agent/agents"))?;
+        std::os::unix::fs::symlink(surface.join("rules"), home.join(".pi/agent/rules"))?;
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(surface.join("hooks"), home.join(".pi/agent/hooks"))?;
+        std::os::windows::fs::symlink_dir(surface.join("agents"), home.join(".pi/agent/agents"))?;
+        std::os::windows::fs::symlink_dir(surface.join("rules"), home.join(".pi/agent/rules"))?;
+    }
+
+    assert!(home.join(".pi/agent/hooks").symlink_metadata().is_ok());
+    assert!(home.join(".pi/agent/agents").symlink_metadata().is_ok());
+    assert!(home.join(".pi/agent/rules").symlink_metadata().is_ok());
+
+    agent_tools_manager::links::ensure_silent_missing_links(&surface, &home)?;
+
+    // Legacy unsupported symlinks must be removed
+    assert!(home.join(".pi/agent/hooks").symlink_metadata().is_err());
+    assert!(home.join(".pi/agent/agents").symlink_metadata().is_err());
+    assert!(home.join(".pi/agent/rules").symlink_metadata().is_err());
+
+    // Supported links (skills, AGENTS.md) must be created
+    assert!(home.join(".pi/agent/skills").symlink_metadata().is_ok());
+    assert!(home.join(".pi/agent/AGENTS.md").symlink_metadata().is_ok());
+
     Ok(())
 }

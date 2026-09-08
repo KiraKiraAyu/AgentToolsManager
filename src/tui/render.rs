@@ -367,10 +367,9 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
         Style::default().fg(Color::DarkGray)
     };
 
-    let tools = ["Claude", "Codex", "Gemini"];
-    let tool_items = tools
+    let tool_items = ToolTarget::ALL
         .iter()
-        .map(|name| ListItem::new(name.to_string()))
+        .map(|tool| ListItem::new(tool.name().to_string()))
         .collect::<Vec<_>>();
 
     let left_block = Block::default()
@@ -403,11 +402,7 @@ fn render_links(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
         Style::default().fg(Color::DarkGray)
     };
 
-    let selected_tool = match app.links_dir_index {
-        0 => ToolTarget::Claude,
-        1 => ToolTarget::Codex,
-        _ => ToolTarget::Gemini,
-    };
+    let selected_tool = ToolTarget::from_index(app.links_dir_index).unwrap_or(ToolTarget::Claude);
 
     let links_filtered = app
         .status

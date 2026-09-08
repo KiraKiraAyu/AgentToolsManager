@@ -51,7 +51,7 @@ pub fn render_modal(frame: &mut Frame<'_>, app: &App) {
                 area,
                 " Select Global Rules Source ",
                 &format!(
-                    "Use {} as the source of truth? The shared AGENTS.md will be replaced, and all three clients will be linked to it.",
+                    "Use {} as the source of truth? The shared AGENTS.md will be replaced, and all clients will be linked to it.",
                     tool.name()
                 ),
             );

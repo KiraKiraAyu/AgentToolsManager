@@ -69,6 +69,7 @@ pub fn detect_unsynced_servers(
                 true,
             ),
             (home.join(".codex").join("config.toml"), "Codex", false),
+            (home.join(".pi").join("agent").join("mcp.json"), "Pi", true),
         ];
 
         for (path, source, is_json) in targets {
@@ -222,6 +223,28 @@ pub fn sync_client_configs(new_active_servers: &BTreeMap<String, Value>) -> Resu
     }
     std::fs::write(&codex_path, toml::to_string_pretty(&codex_toml)? + "\n")?;
 
+    // 4. Pi Agent (~/.pi/agent/mcp.json)
+    let pi_path = home.join(".pi").join("agent").join("mcp.json");
+    let mut pi_json = if pi_path.exists() {
+        let raw = std::fs::read_to_string(&pi_path)?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    if let Value::Object(ref mut map) = pi_json {
+        map.insert(
+            "mcpServers".to_owned(),
+            serde_json::to_value(new_active_servers)?,
+        );
+    }
+    if let Some(parent) = pi_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(
+        &pi_path,
+        serde_json::to_string_pretty(&pi_json)? + "\n",
+    )?;
+
     Ok(())
 }
 
@@ -240,6 +263,10 @@ pub fn sync_missing_surface_mcp_servers(surface: &Path) -> Result<()> {
     )?;
     sync_missing_codex_client(
         &home.join(".codex").join("config.toml"),
+        &active_config.mcp_servers,
+    )?;
+    sync_missing_json_client(
+        &home.join(".pi").join("agent").join("mcp.json"),
         &active_config.mcp_servers,
     )?;
     Ok(())

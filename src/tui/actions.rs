@@ -101,7 +101,7 @@ pub fn execute_rule_source_selection(app: &mut App, tool: ToolTarget) -> Result<
             app.active_modal = ActiveModal::Message {
                 title: "Global Rules Unified".to_owned(),
                 message: format!(
-                    "{} is now the shared global rules source for Claude, Codex, and Gemini.",
+                    "{} is now the shared global rules source for Claude, Codex, Gemini, and Pi.",
                     tool.name()
                 ),
                 is_error: false,

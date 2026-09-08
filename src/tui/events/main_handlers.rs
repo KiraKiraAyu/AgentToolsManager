@@ -98,18 +98,14 @@ pub fn handle_navigation_up(app: &mut App) {
         match app.links_pane_focused {
             Pane::Left => {
                 if app.links_dir_index == 0 {
-                    app.links_dir_index = 2;
+                    app.links_dir_index = ToolTarget::ALL.len().saturating_sub(1);
                 } else {
                     app.links_dir_index -= 1;
                 }
                 app.links_entry_index = 0;
             }
             Pane::Right => {
-                let selected_tool = match app.links_dir_index {
-                    0 => ToolTarget::Claude,
-                    1 => ToolTarget::Codex,
-                    _ => ToolTarget::Gemini,
-                };
+                let selected_tool = ToolTarget::from_index(app.links_dir_index).unwrap_or(ToolTarget::Claude);
                 let link_count = app
                     .status
                     .links
@@ -190,7 +186,7 @@ pub fn handle_navigation_down(app: &mut App) {
     } else if app.tab == LINKS_TAB {
         match app.links_pane_focused {
             Pane::Left => {
-                if app.links_dir_index + 1 < 3 {
+                if app.links_dir_index + 1 < ToolTarget::ALL.len() {
                     app.links_dir_index += 1;
                 } else {
                     app.links_dir_index = 0;
@@ -198,11 +194,7 @@ pub fn handle_navigation_down(app: &mut App) {
                 app.links_entry_index = 0;
             }
             Pane::Right => {
-                let selected_tool = match app.links_dir_index {
-                    0 => ToolTarget::Claude,
-                    1 => ToolTarget::Codex,
-                    _ => ToolTarget::Gemini,
-                };
+                let selected_tool = ToolTarget::from_index(app.links_dir_index).unwrap_or(ToolTarget::Claude);
                 let link_count = app
                     .status
                     .links
@@ -233,11 +225,7 @@ pub fn handle_navigation_down(app: &mut App) {
 
 pub fn handle_repair_link_action(app: &mut App) -> Result<()> {
     if app.tab == LINKS_TAB && app.links_pane_focused == Pane::Right {
-        let selected_tool = match app.links_dir_index {
-            0 => ToolTarget::Claude,
-            1 => ToolTarget::Codex,
-            _ => ToolTarget::Gemini,
-        };
+        let selected_tool = ToolTarget::from_index(app.links_dir_index).unwrap_or(ToolTarget::Claude);
         let links_filtered = app
             .status
             .links

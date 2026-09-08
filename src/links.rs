@@ -13,14 +13,29 @@ pub enum ToolTarget {
     Claude,
     Codex,
     Gemini,
+    Pi,
 }
 
 impl ToolTarget {
+    pub const ALL: &[Self] = &[Self::Claude, Self::Codex, Self::Gemini, Self::Pi];
+
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
             Self::Gemini => "Gemini",
+            Self::Pi => "Pi",
+        }
+    }
+
+    pub fn managed_dirs(&self) -> &'static [&'static str] {
+        match self {
+            Self::Claude | Self::Codex | Self::Gemini => SURFACE_DIRS,
+            Self::Pi => &["skills"],
         }
     }
 
@@ -29,8 +44,9 @@ impl ToolTarget {
             Self::Claude => (".claude", "CLAUDE.md"),
             Self::Codex => (".codex", "AGENTS.md"),
             Self::Gemini => (".gemini/config", "GEMINI.md"),
+            Self::Pi => (".pi/agent", "AGENTS.md"),
         };
-        let mut specs = client_specs(*self, home, client_dir, surface);
+        let mut specs = client_specs(*self, home, client_dir, surface, self.managed_dirs());
         specs.push(LinkSpec {
             tool: *self,
             kind: LinkKind::File,
@@ -48,13 +64,19 @@ impl ToolTarget {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Gemini => "gemini",
+            Self::Pi => "pi",
         }
     }
 }
 
-fn client_specs(tool: ToolTarget, home: &Path, client_dir: &str, surface: &Path) -> Vec<LinkSpec> {
-    SURFACE_DIRS
-        .iter()
+fn client_specs(
+    tool: ToolTarget,
+    home: &Path,
+    client_dir: &str,
+    surface: &Path,
+    dirs: &[&str],
+) -> Vec<LinkSpec> {
+    dirs.iter()
         .map(|dir| LinkSpec {
             tool,
             kind: LinkKind::Directory,
@@ -113,7 +135,7 @@ pub enum LinkState {
 
 pub fn specs_for(surface: &Path, home: &Path, tools: &[ToolTarget]) -> Vec<LinkSpec> {
     let selected = if tools.is_empty() {
-        vec![ToolTarget::Claude, ToolTarget::Codex, ToolTarget::Gemini]
+        ToolTarget::ALL.to_vec()
     } else {
         tools.to_vec()
     };
@@ -191,6 +213,8 @@ pub fn inspect_links(surface: &Path, home: &Path) -> Vec<LinkStatus> {
 }
 
 pub fn ensure_silent_missing_links(surface: &Path, home: &Path) -> Result<()> {
+    cleanup_obsolete_links(surface, home, &[])?;
+    let _ = ensure_shared_rules_file(surface);
     let specs = specs_for(surface, home, &[]);
     for spec in specs {
         if !spec.target_path.exists() {
@@ -205,6 +229,75 @@ pub fn ensure_silent_missing_links(surface: &Path, home: &Path) -> Result<()> {
                 let _ = remove_symlink(&spec);
             }
             create_symlink(&spec)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn cleanup_obsolete_links(surface: &Path, home: &Path, tools: &[ToolTarget]) -> Result<()> {
+    let selected = if tools.is_empty() {
+        ToolTarget::ALL
+    } else {
+        tools
+    };
+
+    for tool in selected {
+        let client_dir = match tool {
+            ToolTarget::Claude => ".claude",
+            ToolTarget::Codex => ".codex",
+            ToolTarget::Gemini => ".gemini/config",
+            ToolTarget::Pi => ".pi/agent",
+        };
+        let managed = tool.managed_dirs();
+        for dir in SURFACE_DIRS {
+            if !managed.contains(dir) {
+                let link_path = home.join(client_dir).join(dir);
+                let target_path = surface.join(dir);
+                remove_symlink_if_pointing_to(&link_path, &target_path, LinkKind::Directory)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_symlink_if_pointing_to(
+    link_path: &Path,
+    expected_target: &Path,
+    kind: LinkKind,
+) -> Result<()> {
+    let Ok(meta) = link_path.symlink_metadata() else {
+        return Ok(());
+    };
+    if !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+
+    let should_remove = match std::fs::read_link(link_path) {
+        Ok(actual) => {
+            actual == expected_target
+                || actual.canonicalize().ok() == expected_target.canonicalize().ok()
+                || !actual.exists()
+        }
+        Err(_) => true,
+    };
+
+    if should_remove {
+        #[cfg(unix)]
+        std::fs::remove_file(link_path)?;
+        #[cfg(windows)]
+        {
+            match kind {
+                LinkKind::Directory => {
+                    if std::fs::remove_dir(link_path).is_err() {
+                        let _ = std::fs::remove_file(link_path);
+                    }
+                }
+                LinkKind::File => {
+                    if std::fs::remove_file(link_path).is_err() {
+                        let _ = std::fs::remove_dir(link_path);
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -257,13 +350,7 @@ pub fn repair_link(spec: &LinkSpec) -> Result<()> {
             #[cfg(unix)]
             std::fs::remove_file(&spec.link_path)?;
             #[cfg(windows)]
-            {
-                if meta.is_dir() {
-                    std::fs::remove_dir(&spec.link_path)?;
-                } else {
-                    std::fs::remove_file(&spec.link_path)?;
-                }
-            }
+            remove_symlink(spec)?;
         } else {
             std::fs::remove_file(&spec.link_path)?;
         }
@@ -326,6 +413,7 @@ fn repair_file_link(spec: &LinkSpec) -> Result<()> {
 }
 
 pub fn ensure_links(surface: &Path, home: &Path, tools: &[ToolTarget]) -> Result<Vec<LinkReport>> {
+    cleanup_obsolete_links(surface, home, tools)?;
     let specs = specs_for(surface, home, tools);
     prepare_shared_rules_file(surface, &specs)?;
     ensure_specs(surface, specs)

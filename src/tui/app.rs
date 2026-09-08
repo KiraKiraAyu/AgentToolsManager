@@ -92,14 +92,10 @@ pub fn clamp_indexes(app: &mut App) {
         }
     }
 
-    if app.links_dir_index >= 3 {
-        app.links_dir_index = 2;
+    if app.links_dir_index >= ToolTarget::ALL.len() {
+        app.links_dir_index = ToolTarget::ALL.len().saturating_sub(1);
     }
-    let selected_tool = match app.links_dir_index {
-        0 => ToolTarget::Claude,
-        1 => ToolTarget::Codex,
-        _ => ToolTarget::Gemini,
-    };
+    let selected_tool = ToolTarget::from_index(app.links_dir_index).unwrap_or(ToolTarget::Claude);
     let link_count = app
         .status
         .links

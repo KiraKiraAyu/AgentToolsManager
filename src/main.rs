@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use agent_tools_manager::bootstrap::init_surface;
 use agent_tools_manager::disable::{DisableKind, MoveReport, disable_entry, enable_entry};
 use agent_tools_manager::links::{ToolTarget, ensure_links, ensure_rule_links};
-
 use agent_tools_manager::paths::{expand_tilde, resolve_surface};
 use agent_tools_manager::status::{format_status, inspect_surface};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -13,7 +12,7 @@ use color_eyre::eyre::Result;
 #[command(
     author,
     version,
-    about = "Manage a shared Agent tool surface for Claude Code, Codex, and Gemini."
+    about = "Manage a shared Agent tool surface for Claude Code, Codex, Gemini, and Pi."
 )]
 struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
@@ -86,6 +85,7 @@ enum ToolArg {
     Claude,
     Codex,
     Gemini,
+    Pi,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -179,6 +179,7 @@ fn tool_targets(args: &[ToolArg]) -> Vec<ToolTarget> {
             ToolArg::Claude => ToolTarget::Claude,
             ToolArg::Codex => ToolTarget::Codex,
             ToolArg::Gemini => ToolTarget::Gemini,
+            ToolArg::Pi => ToolTarget::Pi,
         })
         .collect()
 }

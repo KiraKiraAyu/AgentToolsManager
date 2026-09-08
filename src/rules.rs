@@ -107,7 +107,7 @@ pub fn inspect(surface: &Path, home: &Path) -> GlobalRulesStatus {
             distinct_contents.push(content);
         }
     }
-    let consistent = sources.len() == 3
+    let consistent = sources.len() == ToolTarget::ALL.len()
         && sources.iter().all(RuleSourceStatus::is_selectable)
         && distinct_contents.len() == 1;
 
