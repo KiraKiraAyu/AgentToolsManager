@@ -74,6 +74,12 @@ enum Command {
         json: bool,
     },
 
+    /// Sync active MCP servers and links to client configurations.
+    Sync {
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Open the terminal UI dashboard.
     Tui,
 }
@@ -148,6 +154,16 @@ fn main() -> Result<()> {
         Command::Enable { kind, name, json } => {
             let report = enable_entry(&surface, kind.into(), &name)?;
             print_output(json, &report, || format_move_report(&report))?;
+        }
+
+        Command::Sync { json: _ } => {
+            let active_path = surface.join("mcp-servers.json");
+            let active_data = agent_tools_manager::mcp::read_config(&active_path)?;
+            agent_tools_manager::mcp::sync_client_configs(&active_data.mcp_servers)?;
+            println!(
+                "Successfully synchronized {} MCP servers to Claude, Gemini, and Codex.",
+                active_data.mcp_servers.len()
+            );
         }
 
         Command::Tui => agent_tools_manager::tui::run(surface)?,

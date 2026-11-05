@@ -18,11 +18,11 @@ pub struct McpStatus {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub(crate) struct McpConfig {
+pub struct McpConfig {
     #[serde(rename = "mcpServers", default)]
-    pub(crate) mcp_servers: BTreeMap<String, Value>,
+    pub mcp_servers: BTreeMap<String, Value>,
     #[serde(flatten)]
-    pub(crate) extra: BTreeMap<String, Value>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 fn load_json_mcp_servers(path: &Path) -> Result<BTreeMap<String, Value>> {
@@ -347,7 +347,7 @@ fn read_config_or_default(path: &Path) -> Result<McpConfig> {
     }
 }
 
-pub(crate) fn read_config(path: &Path) -> Result<McpConfig> {
+pub fn read_config(path: &Path) -> Result<McpConfig> {
     let raw = std::fs::read_to_string(path)?;
     Ok(serde_json::from_str(&raw)?)
 }
